@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** v0.2.0 released (tag `v0.2.0` on `37b2ffb`; https://github.com/Itinerant18/parry/releases/tag/v0.2.0). CI is green and Exit Gate 5 has passed; the Homebrew tap is deferred. Next: optional Stage 6 (v0.3 `parryd` and GPU GUI), or post-v0.2 backlog items. Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
+**Active Phase:** [v0.2.0](https://github.com/Itinerant18/parry/releases/tag/v0.2.0) is live and verified. The annotated tag `v0.2.0` points to `37b2ffb`. CI passed and Exit Gate 5 is closed with the Homebrew tap deferred. Stage 6 has not started. The earlier Stage 1 timing check remains open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -49,7 +49,7 @@
 | `internal/exec/pty.go` | **Verified (Stage 4B)** | Path C persistent bash on a `creack/pty` PTY with per-command nonce markers. `RunTo` writer seam and exported `IsInteractive` in `runner.go`. |
 | `internal/config/`, `internal/llm/{llamacpp,gemini,anthropic}.go` | **Verified (Stage 4C)** | Layered YAML config with the repo trust boundary; three new stdlib-only connectors behind `Connector`. |
 | `internal/targets/`, `eval/`, `internal/safety/fuzz_test.go` | **Verified (Stage 5)** | Pure target parsing and assembly shared by the REPL and the 25-prompt eval (offline in `go test`, `-live` for models). Fuzz target with invariants, plus `BenchmarkAnalyze`. |
-| `.github/workflows/{ci,release}.yml`, `.goreleaser.yaml`, `SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/demo.tape` | **Verified locally (Stage 5)** | `goreleaser check`, `goreleaser release --snapshot --clean` (4 static archives and sha256 checksums; the binary reports its injected version) and `actionlint` v1.7.12 pass. `vhs validate` passes. Workflows not yet run on GitHub; `docs/demo.gif` not rendered (no ttyd/ffmpeg here), so the README links the tape instead. |
+| `.github/workflows/{ci,release}.yml`, `.goreleaser.yaml`, `SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/demo.tape` | **Verified (Stage 5)** | GitHub Actions passed CI and published v0.2.0. Local checks passed for GoReleaser config and snapshot builds, actionlint v1.7.12 and `vhs validate`. The README links the tape because `docs/demo.gif` has not been rendered. |
 | `cmd/parryd/`, `gui/` (Rust `GPUI` + `libghostty-vt`) | **Planned (`v0.3`)** | Headless Unix-socket daemon + optional 120fps native GPU GUI window. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
@@ -111,7 +111,7 @@
 
 16. v0.2.0 shipped:
     - CI run 49541012484 was green across all 6 jobs. The `v0.2.0` annotated tag points at `37b2ffb`.
-    - Release run 49541884543 published 4 tarballs and `checksums.txt`. The linux/amd64 asset verified against its checksum and reports `parry 0.2.0`. `go install …@v0.2.0` works (that build reports `dev`, since ldflags are not applied).
+    - [Release run 49541884543](https://github.com/Itinerant18/parry/actions/runs/49541884543) published four archives and `checksums.txt`. All four SHA-256 checks passed. Go build metadata confirmed each OS and architecture, `CGO_ENABLED=0` and revision `37b2ffb`. The downloaded linux/amd64 binary reports `parry 0.2.0`. `go install …@v0.2.0` works (that build reports `dev` because it lacks the release linker flags).
     - Exit Gate 5 is ticked, with Homebrew deferred until the tap exists.
 
 ## 4a. Post-`v0.2` Backlog
