@@ -5,6 +5,7 @@
 
 # Go build and test outputs
 /parry
+/parryd
 /dist/
 *.prof
 *.exe

@@ -40,6 +40,6 @@ func (s *session) togglePTY() {
 // command means. Interactive programs keep the direct TTY handoff, and
 // unparseable text is never fed to a shell that would wait for more input.
 func (s *session) usePTY(a *approval, v safety.SafetyVerdict) bool {
-	return s.ptyMode && s.pty != nil && a.route == "shell" && !a.sandboxed && !s.readOnly &&
-		!exec.IsInteractive(a.cmd) && !slices.Contains(v.DetectedHazards, "parse_error")
+	return s.ptyMode && s.pty != nil && a.Route() == "shell" && !a.Sandboxed() && !s.readOnly &&
+		!exec.IsInteractive(a.Command()) && !slices.Contains(v.DetectedHazards, "parse_error")
 }

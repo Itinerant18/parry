@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** [v0.2.0](https://github.com/Itinerant18/parry/releases/tag/v0.2.0) is live and verified. The annotated tag `v0.2.0` points to `37b2ffb`. CI passed and Exit Gate 5 is closed with the Homebrew tap deferred. Stage 6 has not started. The earlier Stage 1 timing check remains open.
+**Active Phase:** Stage 6A is implemented and verified locally on WSL2 Ubuntu. Stop for review before Stage 6B. The Rust GUI remains deferred. [v0.2.0](https://github.com/Itinerant18/parry/releases/tag/v0.2.0) at `37b2ffb` remains the published CLI release. The Homebrew tap and the earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -28,6 +28,8 @@
 | **ADR-016** | **Config tool declarations are tiered** | A declaration re-rates the whole command line, so `safety.CanDeclareReadOnly` admits only unknown bare names outside a denylist of command runners and remote shells. User-file tools become READ_ONLY. Repo-file tools become MUTATING (`[y/N]`, blocked in `:ro`, never auto-run, run as discovery or probed). Protected paths only add DESTRUCTIVE redirects. Found in review: `ssh prod 'rm -rf /'` and `busybox rm -rf ~` had been rated READ_ONLY once listed. |
 | **Note** | **Protected paths and raw typed commands** | As in v0.1 Flow 2, raw commands typed in `[RW]` run without a prompt unless `hard_block`, so a protected path only escalates AI-proposed commands (to CONFIRM) and blocks writes in `:ro`. Verified live in a repository with a `.parry.yaml`. |
 | **ADR-017** | **Parse errors keep what precedes them (Stage 5)** | On a syntax error the analyzer still escalates to UNKNOWN (`parse_error`). It also walks every statement `Parser.Stmts` parsed before the error, because a shell runs those first. Trailing junk cannot lift a hard block or lower a preceding `rm -rf`. Found by `FuzzAnalyze`. |
+| **ADR-018** | **Per-connection daemon sessions (Stage 6A)** | The local socket checks the peer UID. Each connection starts in read-only mode with an independent cwd, bounded history, approval, discovery and diagnosis state. RPC requires explicit confirmation even for reads. A trusted same-user client collects consent. |
+| **ADR-019** | **Shared launch gate** | Both frontends use `internal/core.Gate` to consume an exact, single-use 60-second approval, re-check AST policy and require a successful pre-launch audit for non-read-only commands. The daemon refuses read-only runs when the kernel sandbox is unavailable. |
 
 ## 2. Current Implementation Inventory
 
@@ -50,7 +52,8 @@
 | `internal/config/`, `internal/llm/{llamacpp,gemini,anthropic}.go` | **Verified (Stage 4C)** | Layered YAML config with the repo trust boundary; three new stdlib-only connectors behind `Connector`. |
 | `internal/targets/`, `eval/`, `internal/safety/fuzz_test.go` | **Verified (Stage 5)** | Pure target parsing and assembly shared by the REPL and the 25-prompt eval (offline in `go test`, `-live` for models). Fuzz target with invariants, plus `BenchmarkAnalyze`. |
 | `.github/workflows/{ci,release}.yml`, `.goreleaser.yaml`, `SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/demo.tape` | **Verified (Stage 5)** | GitHub Actions passed CI and published v0.2.0. Local checks passed for GoReleaser config and snapshot builds, actionlint v1.7.12 and `vhs validate`. The README links the tape because `docs/demo.gif` has not been rendered. |
-| `cmd/parryd/`, `gui/` (Rust `GPUI` + `libghostty-vt`) | **Planned (`v0.3`)** | Headless Unix-socket daemon + optional 120fps native GPU GUI window. |
+| `cmd/parryd/`, `internal/core/` | **Verified on Linux (Stage 6A)** | [Six JSON-RPC methods](parryd.md), same-user Unix socket, redacted stream notifications, shared approval checks and provider resolution. Build with `make daemon`. |
+| `gui/` (Rust `GPUI` + `libghostty-vt`) | **Deferred (Stage 6B)** | Optional 120fps native GPU GUI window. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
 
@@ -113,6 +116,11 @@
     - CI run 49541012484 was green across all 6 jobs. The `v0.2.0` annotated tag points at `37b2ffb`.
     - [Release run 49541884543](https://github.com/Itinerant18/parry/actions/runs/49541884543) published four archives and `checksums.txt`. All four SHA-256 checks passed. Go build metadata confirmed each OS and architecture, `CGO_ENABLED=0` and revision `37b2ffb`. The downloaded linux/amd64 binary reports `parry 0.2.0`. `go install …@v0.2.0` works (that build reports `dev` because it lacks the release linker flags).
     - Exit Gate 5 is ticked, with Homebrew deferred until the tap exists.
+
+17. Stage 6A local review checkpoint.
+    - Both binaries built with `CGO_ENABLED=0` and stripped symbols. On linux/amd64 the CLI measured 8,360,098 bytes and the daemon 7,495,842 bytes. Both cross-built for linux/arm64 and darwin/amd64 and arm64. No Go module changes. Updated the CI cross-build matrix for the daemon and verified the workflow with actionlint v1.7.12.
+    - Go 1.26.12 on WSL2 Ubuntu passed 754 uncached race tests and subtests, zero skips, zero lint issues, no known vulnerabilities reported, offline eval 25/25 and 30 seconds of AST fuzzing. The compiled daemon started and accepted a connection in 7.94 ms first, 8.94 ms median and 10.02 ms maximum over 21 launches on ext4. Idle RSS measured 7,732 KiB. All 21 SIGTERM shutdowns removed the socket.
+    - Tests used a real Unix socket and Bubblewrap with an Ollama-compatible local HTTP fixture. The Docker preview used sample rows. Native macOS peer credentials and sandbox behavior, live model inference through the daemon and hosted CI for these changes remain unverified. The release workflow still packages only the CLI.
 
 ## 4a. Post-`v0.2` Backlog
 

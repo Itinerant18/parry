@@ -193,7 +193,16 @@ Stage 4C verified on WSL2 Ubuntu: 494 race-enabled tests and subtests passing, z
 
 ## 8. Stage 6 — Optional `v0.3` Headless Daemon & Native GPU GUI Frontend
 
-- [ ] **Headless Core Daemon (`cmd/parryd/main.go`):** Expose newline-delimited JSON-RPC 2.0 over `~/.parry/parryd.sock` (`0600`) with methods `session.route`, `planner.plan`, `safety.analyze`, `exec.run` (streamed notifications), `diagnose.error`, and `session.set_mode`.
+### 8.1 Stage 6A — Headless Go daemon
+
+- [x] **Headless Core Daemon (`cmd/parryd/main.go`)** exposes newline-delimited JSON-RPC 2.0 over `~/.parry/parryd.sock` (`0600`) with methods `session.route`, `planner.plan`, `safety.analyze`, `exec.run` (streamed notifications), `diagnose.error`, and `session.set_mode`.
+- [x] Verify peer UID, private directory and socket modes, stale socket recovery, per-connection state, disconnect cancellation and shutdown cleanup.
+- [x] Share CLI approval and launch checks. Require explicit confirmation, AST revalidation and a successful intent audit for writes. Restrict discovery to the sandbox and re-check selected targets and fixes.
+
+WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips. Both static binaries cross-compiled for all four targets. The daemon measured 7,495,842 bytes on linux/amd64, 8.94 ms median launch to connection over 21 runs on ext4, and 7,732 KiB idle RSS. See the [socket protocol and examples](parryd.md). Native macOS execution remains unverified. Stop here for review.
+
+### 8.2 Stage 6B — Deferred Rust GUI
+
 - [ ] **Native GPU Terminal Window (`gui/` in Rust):**
   - Embed **`libghostty-vt` 1.0** (MIT C ABI, `<1 MB`) for VT100 escape sequences and scrollback state.
   - Render glyphs and inline approval overlays at 120fps with **Rust + `GPUI`** (Metal/Vulkan), coalescing PTY frames at ~4 ms intervals so large outputs never stall the UI.

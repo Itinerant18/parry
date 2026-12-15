@@ -191,13 +191,15 @@ Startup runs a real-spawn probe (`sandbox-exec -p "(version 1)(allow default)" /
 - **Audit Log (`internal/audit`):** Append-only JSONL at `~/.parry/audit.jsonl` (`0600` permissions, `~/.parry` at `0700`). Stores timestamp, scrubbed prompt, route, command, full `SafetyVerdict`, approval boolean, exit code, and `rollback_hint`.
 - **Policy Config (`v0.2` `.parry.yaml`):** Layered config resolution: `~/.config/parry/config.yaml` (user defaults: provider, model, `--auto-read`) merged with optional repo-local `.parry.yaml` (extra read-only tools or extra protected paths).
 
-### 4.5 Future GPU GUI IPC Connector (`v0.3` `parryd`)
+### 4.5 Headless IPC connector (Stage 6A)
 
-To support an optional native 120fps GPU-rendered terminal window in Rust (`GPUI` + `libghostty-vt` 1.0) without rewriting Go logic:
+The optional Go daemon runs independently of the CLI. See [the JSON-RPC contract](parryd.md) for request examples and failure modes.
 
 - **Transport:** Local Unix Domain Socket at `~/.parry/parryd.sock` (`0600`, same-user only) carrying newline-delimited **JSON-RPC 2.0** messages.
 - **RPC Methods:** `session.route`, `planner.plan`, `safety.analyze`, `exec.run` (server-streamed stdout/stderr notifications), `diagnose.error`, `session.set_mode`.
-- **Result:** The Rust frontend handles only windowing, Metal/Vulkan glyph rendering, `libghostty-vt` VT100 state, and UI overlays, while `parryd` owns 100% of the AST policy, sandboxing, and LLM orchestration.
+- **Session isolation.** Each connection serializes requests against its own cwd, mode and pending review. A separate reader observes disconnects and cancels active work. The shared runner handles process groups, timeouts and bounded capture.
+- **Approval boundary.** The CLI and daemon share `internal/core.Gate` and provider resolution. The daemon sends exact command reviews and requires one explicit confirmation per launch. Only server-validated discovery IDs can enter target assembly.
+- **Frontend scope.** A future Rust client would own rendering and user input. Stage 6A includes only the Go daemon.
 
 ## 5. Security Threat Model & Defenses
 

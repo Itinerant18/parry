@@ -50,6 +50,12 @@ func Run(ctx context.Context, command, cwd string, readOnly bool, timeout time.D
 // either way. Interactive programs need the real terminal, so with any other
 // writer they are refused instead of handed the TTY.
 func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer) Result {
+	return RunWithPolicy(ctx, command, cwd, readOnly, timeout, stdout, stderr, safety.Policy{})
+}
+
+// RunWithPolicy repeats the final hard-block check with the same trusted
+// policy that was used for launch authorization. Never take policy from RPC.
+func RunWithPolicy(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer, rules safety.Policy) Result {
 	if strings.TrimSpace(command) == "" {
 		return Result{NewCWD: cwd}
 	}
@@ -58,13 +64,13 @@ func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time
 	}
 	// The REPL handles approval. Enforce absolute denials here too, including
 	// for callers using the AST-only fallback or a direct TTY handoff.
-	verdict := safety.Analyze(command, readOnly)
+	verdict := safety.AnalyzeWithPolicy(command, readOnly, rules)
 	if verdict.ApprovalPolicy == safety.PolicyHardBlock {
-		return failure(cwd, 126, errors.New("blocked by safety policy"))
+		return failureTo(stderr, cwd, 126, errors.New("blocked by safety policy"))
 	}
 	if dir, handled, err := tryBuiltinCD(command, cwd); handled {
 		if err != nil {
-			return failure(cwd, 1, err)
+			return failureTo(stderr, cwd, 1, err)
 		}
 		return Result{NewCWD: dir}
 	}
@@ -80,7 +86,7 @@ func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time
 	policy := sandbox.Policy{ReadOnly: readOnly}
 	if IsInteractive(command) {
 		if stdout != os.Stdout {
-			return failure(cwd, 126, errors.New("interactive command needs a terminal"))
+			return failureTo(stderr, cwd, 126, errors.New("interactive command needs a terminal"))
 		}
 		return runInteractiveTTY(backend.WrapCommand(shell, command, cwd, policy))
 	}
@@ -99,7 +105,7 @@ func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time
 		var err error
 		dirFile, err = cwdCapture()
 		if err != nil {
-			return failure(cwd, 1, err)
+			return failureTo(stderr, cwd, 1, err)
 		}
 		// A fixed trap avoids shell interpolation of the temporary filename
 		// or user input and preserves the status of the original command.
@@ -122,7 +128,11 @@ func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time
 }
 
 func failure(cwd string, code int, err error) Result {
-	fmt.Fprintln(os.Stderr, err)
+	return failureTo(os.Stderr, cwd, code, err)
+}
+
+func failureTo(w io.Writer, cwd string, code int, err error) Result {
+	_, _ = fmt.Fprintln(w, err) // Result also carries the original error.
 	return Result{ExitCode: code, Stderr: err.Error(), NewCWD: cwd}
 }
 
@@ -274,7 +284,7 @@ func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Res
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
 	if err := c.Start(); err != nil {
-		return failure(c.Dir, 127, err)
+		return failureTo(stderr, c.Dir, 127, err)
 	}
 	done := make(chan int, 1)
 	go func() { done <- exitCodeFromErr(c.Wait()) }()

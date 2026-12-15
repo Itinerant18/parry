@@ -2,62 +2,25 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
-	"sync/atomic"
 	"time"
 
-	"github.com/Itinerant18/parry/internal/audit"
+	"github.com/Itinerant18/parry/internal/core"
 	"github.com/Itinerant18/parry/internal/exec"
 	"github.com/Itinerant18/parry/internal/safety"
 	"github.com/Itinerant18/parry/internal/tui"
 )
 
-// approvalTTL bounds how long a granted approval stays usable. Approval and
-// launch happen back to back, so anything older is stale by definition.
-const approvalTTL = 60 * time.Second
+type approval = core.Approval
 
-// approval binds one decision to the exact command it was made for. It is
-// consumed atomically by execute, the only path to a child process, so an
-// approval can never run a modified, relocated or replayed command.
-type approval struct {
-	id        string
-	route     string
-	cmd       string
-	cwd       string
-	mode      bool // session read-only mode when granted
-	sandboxed bool // run inside the kernel read-only sandbox
-	tier      safety.RiskTier
-	policy    safety.ApprovalPolicy
-	expires   time.Time
-	used      atomic.Bool
+func (s *session) gate() core.Gate {
+	return core.Gate{CWD: s.cwd, ReadOnly: s.readOnly, HasSandbox: s.hasSandbox, Policy: s.policy, Logger: s.auditLogger}
 }
 
-var (
-	errNoApproval       = errors.New("no approval")
-	errApprovalUsed     = errors.New("approval already used")
-	errApprovalExpired  = errors.New("approval expired")
-	errApprovalBinding  = errors.New("approval does not match this command, directory or mode")
-	errVerdictChanged   = errors.New("safety verdict changed since approval")
-	errAuditUnavailable = errors.New("audit log unavailable, refusing to run a state-changing command unlogged")
-)
-
-func newApprovalID() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b) // crypto/rand never fails on supported platforms
-	return hex.EncodeToString(b)
-}
-
-// grant records an approval for cmd as analyzed in v. Policy decisions stay
-// with authorize; grant only binds the outcome.
 func (s *session) grant(route, cmd string, sandboxed bool, v safety.SafetyVerdict) *approval {
-	return &approval{
-		id: newApprovalID(), route: route, cmd: cmd, cwd: s.cwd, mode: s.readOnly, sandboxed: sandboxed,
-		tier: v.RiskTier, policy: v.ApprovalPolicy, expires: s.clock().Add(approvalTTL),
-	}
+	return s.gate().Bind(route, cmd, sandboxed, v, s.clock())
 }
 
 func (s *session) clock() time.Time {
@@ -71,36 +34,11 @@ func (s *session) clock() time.Time {
 // streaming it. Every launch, including discovery, verification and help
 // probes, goes through here.
 func (s *session) execute(a *approval, cmd string, timeout time.Duration, quiet bool) (exec.Result, error) {
-	if a == nil {
-		return exec.Result{}, errNoApproval
+	v, err := s.gate().Consume(a, cmd, s.clock())
+	if err != nil {
+		return exec.Result{}, err
 	}
-	if !a.used.CompareAndSwap(false, true) {
-		return exec.Result{}, errApprovalUsed
-	}
-	if s.clock().After(a.expires) {
-		return exec.Result{}, errApprovalExpired
-	}
-	if cmd != a.cmd || s.cwd != a.cwd || s.readOnly != a.mode {
-		return exec.Result{}, errApprovalBinding
-	}
-	sandboxed := s.readOnly || a.sandboxed
-	// Re-derive the verdict at launch: the approval must still describe
-	// exactly what runs.
-	v := s.analyze(cmd, sandboxed)
-	if v.RiskTier != a.tier || v.ApprovalPolicy == safety.PolicyHardBlock || (a.sandboxed && v.RiskTier != safety.RiskReadOnly) {
-		return exec.Result{}, errVerdictChanged
-	}
-	if sandboxed && !s.hasSandbox && a.sandboxed {
-		return exec.Result{}, errors.New("kernel sandbox unavailable")
-	}
-	// FEATURE_LIST F: anything that can change state is recorded before it
-	// runs. If the record cannot be written, refuse instead of running
-	// unlogged. READ_ONLY runs are still logged afterwards, best effort.
-	if v.RiskTier != safety.RiskReadOnly {
-		if err := s.logIntent(a, v); err != nil {
-			return exec.Result{}, fmt.Errorf("%w: %v", errAuditUnavailable, err)
-		}
-	}
+	sandboxed := s.readOnly || a.Sandboxed()
 	run := s.run
 	if quiet {
 		if s.capture == nil {
@@ -168,17 +106,6 @@ func (s *session) autoReadOK(v safety.SafetyVerdict) bool {
 		fmt.Println(tui.Dim("[AUTO] skipped: " + why + "."))
 	}
 	return ok
-}
-
-// logIntent durably records an approved launch before it happens.
-func (s *session) logIntent(a *approval, v safety.SafetyVerdict) error {
-	if s.auditLogger == nil {
-		return errors.New("audit logging is not initialized")
-	}
-	return s.auditLogger.Log(audit.Entry{
-		UserInput: a.cmd, Route: a.route + ":intent", Command: a.cmd, Verdict: v,
-		Approved: true, ExitCode: -1, ApprovalID: a.id,
-	})
 }
 
 // analyze is safety.Analyze with the configured policy (user plus repo

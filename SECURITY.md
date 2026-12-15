@@ -12,6 +12,16 @@ it guarantees, what it does not, and how to report a problem.
 | `v0.2.x` | Yes |
 | `< v0.2` | No (please upgrade) |
 
+## Local daemon preview
+
+The optional [source-built daemon](docs/parryd.md) accepts connections from
+the same effective user ID on a private Unix socket. **Any process running
+as that user can send confirmations.** Run only trusted clients and never
+forward the socket into an untrusted environment. The filesystem sandbox
+leaves local sockets and networking reachable. Setting `read_only: true`
+in your user configuration prevents RPC clients from enabling write mode.
+The published v0.2.0 CLI does not start a daemon.
+
 ## Reporting a vulnerability
 
 Please **do not open a public issue** for security problems.

@@ -85,13 +85,16 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
-      - name: Build static binary
+      - name: Build static CLI and daemon
         env:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          go build -trimpath -ldflags="-s -w" -o "parry-${GOOS}-${GOARCH}" ./cmd/parry
-          size=$(stat -c %s "parry-${GOOS}-${GOARCH}")
-          echo "parry-${GOOS}-${GOARCH}: ${size} bytes"
-          test "${size}" -lt "${MAX_BINARY_BYTES}"
+          for binary in parry parryd; do
+            output="${binary}-${GOOS}-${GOARCH}"
+            go build -trimpath -ldflags="-s -w" -o "$output" "./cmd/$binary"
+            size=$(stat -c %s "$output")
+            echo "$output: ${size} bytes"
+            test "${size}" -lt "${MAX_BINARY_BYTES}"
+          done

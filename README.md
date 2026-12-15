@@ -139,6 +139,15 @@ WSL2 Ubuntu 24.04, Go 1.26.12, linux/amd64, Linux filesystem, 21 runs each.
 
 Run the gate yourself: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Headless daemon preview
+
+From a source checkout on Linux, WSL2 Ubuntu or macOS, run `make daemon`
+and then `./parryd`. The optional daemon accepts newline-delimited JSON-RPC
+on `~/.parry/parryd.sock`. Each session starts read-only. Use only trusted
+local clients because processes running as your user can submit approvals.
+See the [protocol and example session](docs/parryd.md). The published
+v0.2.0 archives contain the CLI only.
+
 ## Architecture
 
 ```text
@@ -155,6 +164,8 @@ input ─► router (<1 ms) ─┬─► builtin (:ro, :undo, …)
 
 ```text
 cmd/parry/          REPL, approvals, two-phase flow, explain, machine mode, settings
+cmd/parryd/         Same-user Unix socket, JSON-RPC sessions and stream notifications
+internal/core/      Shared launch authorization and provider resolution
 internal/safety/    AST risk engine, red-team suite, fuzz target
 internal/router/    sub-millisecond intent routing
 internal/llm/       Ollama, llama.cpp, OpenAI, Gemini, Anthropic connectors (stdlib only)

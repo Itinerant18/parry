@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Itinerant18/parry/internal/core"
 	"github.com/Itinerant18/parry/internal/exec"
 	"github.com/Itinerant18/parry/internal/llm"
 	"github.com/Itinerant18/parry/internal/safety"
@@ -55,10 +56,10 @@ func TestApprovalIsSingleUseAndBound(t *testing.T) {
 	if _, err := f.execute(a, "ls", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.execute(a, "ls", 0, false); !errors.Is(err, errApprovalUsed) {
+	if _, err := f.execute(a, "ls", 0, false); !errors.Is(err, core.ErrApprovalUsed) {
 		t.Fatalf("replay: %v", err)
 	}
-	if _, err := f.execute(nil, "ls", 0, false); !errors.Is(err, errNoApproval) {
+	if _, err := f.execute(nil, "ls", 0, false); !errors.Is(err, core.ErrNoApproval) {
 		t.Fatalf("nil approval: %v", err)
 	}
 	for name, mutate := range map[string]func(*fixture) string{
@@ -68,7 +69,7 @@ func TestApprovalIsSingleUseAndBound(t *testing.T) {
 	} {
 		f := setup(t, "")
 		a := f.grant("shell", "ls", false, v)
-		if _, err := f.execute(a, mutate(f), 0, false); !errors.Is(err, errApprovalBinding) {
+		if _, err := f.execute(a, mutate(f), 0, false); !errors.Is(err, core.ErrApprovalBinding) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -76,15 +77,15 @@ func TestApprovalIsSingleUseAndBound(t *testing.T) {
 	clock := time.Now()
 	f.now = func() time.Time { return clock }
 	a = f.grant("shell", "ls", false, v)
-	clock = clock.Add(approvalTTL + time.Second)
-	if _, err := f.execute(a, "ls", 0, false); !errors.Is(err, errApprovalExpired) {
+	clock = clock.Add(core.ApprovalTTL + time.Second)
+	if _, err := f.execute(a, "ls", 0, false); !errors.Is(err, core.ErrApprovalExpired) {
 		t.Fatalf("expiry: %v", err)
 	}
 	// An approval minted for a READ_ONLY verdict cannot launch anything else,
 	// and a sandboxed approval never runs unsandboxed.
 	f = setup(t, "")
 	stale := f.grant("ai", "ls", true, safety.SafetyVerdict{RiskTier: safety.RiskMutating})
-	if _, err := f.execute(stale, "ls", 0, false); !errors.Is(err, errVerdictChanged) {
+	if _, err := f.execute(stale, "ls", 0, false); !errors.Is(err, core.ErrVerdictChanged) {
 		t.Fatalf("tier drift: %v", err)
 	}
 	f = setup(t, "")
@@ -112,7 +113,9 @@ func TestRefusedApprovalIsAudited(t *testing.T) {
 	f := setup(t, "")
 	v := safety.Analyze("ls", false)
 	a := f.grant("shell", "ls", false, v)
-	a.used.Store(true)
+	if _, err := f.execute(a, "ls", 0, false); err != nil {
+		t.Fatal(err)
+	}
 	out := stdout(t, func() {
 		if _, err := f.execute(a, "ls", 0, false); err != nil {
 			f.refuse("ls", "shell", "ls", v, err)

@@ -425,7 +425,7 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 			fmt.Printf("Auto-diagnosis limit (%d) reached.\n", maxDiagRetries)
 			return false
 		}
-		fix := s.diagnose(cmd, res, s.readOnly || a.sandboxed)
+		fix := s.diagnose(cmd, res, s.readOnly || a.Sandboxed())
 		if fix == "" {
 			return false
 		}
@@ -737,7 +737,7 @@ func (s *session) logAudit(rawInput, route, cmd string, verdict safety.SafetyVer
 
 // logRun records an executed command with the approval that authorized it.
 func (s *session) logRun(rawInput, route, cmd string, verdict safety.SafetyVerdict, a *approval, exitCode int, rollback string) {
-	s.logEntry(audit.Entry{UserInput: rawInput, Route: route, Command: cmd, Verdict: verdict, Approved: true, ExitCode: exitCode, RollbackHint: rollback, ApprovalID: a.id})
+	s.logEntry(audit.Entry{UserInput: rawInput, Route: route, Command: cmd, Verdict: verdict, Approved: true, ExitCode: exitCode, RollbackHint: rollback, ApprovalID: a.ID()})
 }
 
 func (s *session) logEntry(e audit.Entry) {
