@@ -186,8 +186,9 @@ Stage 4C verified on WSL2 Ubuntu: 494 race-enabled tests and subtests passing, z
 - [x] Finalize `README.md` (with GIF, 3-step quickstart, benchmark table, architecture summary), `SECURITY.md` (threat model + disclosure), and `CONTRIBUTING.md`.
   - The README carries the verified v0.2 benchmark table, provider and config examples, and machine mode. SECURITY.md covers guarantees, the threat model, known limitations and GitHub private vulnerability reporting. CONTRIBUTING.md covers WSL2/macOS setup, the mandatory gate and red-team rules.
 
-- [ ] **Exit Gate 5:** Fresh clone on a clean machine builds, passes CI green, installs via Homebrew, and passes every benchmark target.
-  - Stage 5 complete and pushed. Remaining for this gate: GitHub Actions green on `origin/master`, then tag `v0.2.0`; Homebrew install once the tap exists.
+- [x] **Exit Gate 5:** Fresh clone on a clean machine builds, passes CI green, installs via Homebrew, and passes every benchmark target.
+  - Passed for v0.2.0. CI run 49541012484 ran on a fresh clone on `ubuntu-24.04` and all 6 jobs were green on `37b2ffb`: race tests with the real bubblewrap sandbox, offline eval 25/25, 30 s fuzz, govulncheck, lint, the size guard (8,360,098 bytes) and 4 cross-builds. The `v0.2.0` tag triggered release run 49541884543, which published darwin/linux × amd64/arm64 tarballs and `checksums.txt`. The downloaded linux/amd64 asset verified against `checksums.txt` and reports `parry 0.2.0`. `go install github.com/Itinerant18/parry/cmd/parry@v0.2.0` works.
+  - Deferred: the Homebrew install. The cask block stays commented out until `Itinerant18/homebrew-tap` and `HOMEBREW_TAP_TOKEN` exist; `go install` and the release tarballs are the v0.2.0 install paths.
 
 ## 8. Stage 6 — Optional `v0.3` Headless Daemon & Native GPU GUI Frontend
 

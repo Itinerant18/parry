@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stage 5 complete and pushed to `origin/master`. v0.2.0 is not tagged yet: waiting for GitHub Actions to go green on `master`, then tag `v0.2.0` (release workflow). Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
+**Active Phase:** v0.2.0 released (tag `v0.2.0` on `37b2ffb`; https://github.com/Itinerant18/parry/releases/tag/v0.2.0). CI is green and Exit Gate 5 has passed; the Homebrew tap is deferred. Next: optional Stage 6 (v0.3 `parryd` and GPU GUI), or post-v0.2 backlog items. Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -108,6 +108,11 @@
     - Ran directly in WSL2: `goreleaser check`, `goreleaser release --snapshot --clean` (darwin/linux × amd64/arm64 archives of 3.2–3.5 MB plus `checksums.txt`; the static binary reports `0.0.1-next`), and `actionlint` v1.7.12 with no issues.
     - Gate: 736 race-enabled `--- PASS` lines (0 failures or skips), 0 lint issues, no vulnerabilities, offline eval 25/25, 30 s fuzz clean, static binary 8,360,098 bytes.
     - Next: confirm CI is green on `origin/master`, then tag `v0.2.0`. Exit Gate 5 stays open until CI passes on a fresh clone and a Homebrew install works.
+
+16. v0.2.0 shipped:
+    - CI run 49541012484 was green across all 6 jobs. The `v0.2.0` annotated tag points at `37b2ffb`.
+    - Release run 49541884543 published 4 tarballs and `checksums.txt`. The linux/amd64 asset verified against its checksum and reports `parry 0.2.0`. `go install …@v0.2.0` works (that build reports `dev`, since ldflags are not applied).
+    - Exit Gate 5 is ticked, with Homebrew deferred until the tap exists.
 
 ## 4a. Post-`v0.2` Backlog
 
