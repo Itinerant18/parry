@@ -10,7 +10,8 @@ import (
 )
 
 type Policy struct {
-	ReadOnly bool
+	ReadOnly       bool
+	IsolateNetwork bool
 }
 
 type Backend interface {
@@ -68,7 +69,7 @@ func (NoopFallbackBackend) WrapCommand(shell, command, cwd string, _ Policy) *ex
 	return c
 }
 
-// SandboxExecBackend restricts filesystem writes. It does not isolate network
+// SandboxExecBackend restricts filesystem writes. The default policy does not isolate network
 // access, limit resource consumption, or prevent reading sensitive files.
 type SandboxExecBackend struct{}
 
@@ -83,7 +84,11 @@ func (SandboxExecBackend) WrapCommand(shell, command, cwd string, p Policy) *exe
 	if !p.ReadOnly {
 		return NoopFallbackBackend{}.WrapCommand(shell, command, cwd, p)
 	}
-	c := exec.Command(seatbelt, "-p", readOnlyProfile, shell, "-c", command)
+	profile := readOnlyProfile
+	if p.IsolateNetwork {
+		profile += "(deny network*)"
+	}
+	c := exec.Command(seatbelt, "-p", profile, shell, "-c", command)
 	c.Dir = cwd
 	return c
 }
@@ -111,7 +116,11 @@ func (b BubblewrapBackend) WrapCommand(shell, command, cwd string, p Policy) *ex
 	if !p.ReadOnly {
 		return NoopFallbackBackend{}.WrapCommand(shell, command, cwd, p)
 	}
-	c := exec.Command(b.executable(), bubblewrapArgs(shell, "-c", command)...)
+	args := bubblewrapArgs(shell, "-c", command)
+	if p.IsolateNetwork {
+		args = append([]string{"--unshare-net"}, args...)
+	}
+	c := exec.Command(b.executable(), args...)
 	c.Dir = cwd
 	return c
 }

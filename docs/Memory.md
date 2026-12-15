@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stage 6A is implemented and verified locally on WSL2 Ubuntu. Stop for review before Stage 6B. The Rust GUI remains deferred. [v0.2.0](https://github.com/Itinerant18/parry/releases/tag/v0.2.0) at `37b2ffb` remains the published CLI release. The Homebrew tap and the earlier Stage 1 timing check remain open.
+**Active Phase:** Stage 6B agent guardrails are implemented and verified locally on WSL2 Ubuntu. Stop for review. The Rust GUI remains deferred. [v0.2.0](https://github.com/Itinerant18/parry/releases/tag/v0.2.0) at `37b2ffb` remains the published CLI release. The Homebrew tap and the earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -53,7 +53,8 @@
 | `internal/targets/`, `eval/`, `internal/safety/fuzz_test.go` | **Verified (Stage 5)** | Pure target parsing and assembly shared by the REPL and the 25-prompt eval (offline in `go test`, `-live` for models). Fuzz target with invariants, plus `BenchmarkAnalyze`. |
 | `.github/workflows/{ci,release}.yml`, `.goreleaser.yaml`, `SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/demo.tape` | **Verified (Stage 5)** | GitHub Actions passed CI and published v0.2.0. Local checks passed for GoReleaser config and snapshot builds, actionlint v1.7.12 and `vhs validate`. The README links the tape because `docs/demo.gif` has not been rendered. |
 | `cmd/parryd/`, `internal/core/` | **Verified on Linux (Stage 6A)** | [Six JSON-RPC methods](parryd.md), same-user Unix socket, redacted stream notifications, shared approval checks and provider resolution. Build with `make daemon`. |
-| `gui/` (Rust `GPUI` + `libghostty-vt`) | **Deferred (Stage 6B)** | Optional 120fps native GPU GUI window. |
+| `cmd/parry/check.go`, `agents.go`, `mcp.go` | **Verified on Linux (Stage 6B)** | [Agent hooks and MCP](agents.md) share policy, audit and sandboxed capture without starting providers. |
+| `gui/` (Rust `GPUI` + `libghostty-vt`) | **Deferred** | Optional 120fps native GPU GUI window. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
 
@@ -121,6 +122,13 @@
     - Both binaries built with `CGO_ENABLED=0` and stripped symbols. On linux/amd64 the CLI measured 8,360,098 bytes and the daemon 7,495,842 bytes. Both cross-built for linux/arm64 and darwin/amd64 and arm64. No Go module changes. Updated the CI cross-build matrix for the daemon and verified the workflow with actionlint v1.7.12.
     - Go 1.26.12 on WSL2 Ubuntu passed 754 uncached race tests and subtests, zero skips, zero lint issues, no known vulnerabilities reported, offline eval 25/25 and 30 seconds of AST fuzzing. The compiled daemon started and accepted a connection in 7.94 ms first, 8.94 ms median and 10.02 ms maximum over 21 launches on ext4. Idle RSS measured 7,732 KiB. All 21 SIGTERM shutdowns removed the socket.
     - Tests used a real Unix socket and Bubblewrap with an Ollama-compatible local HTTP fixture. The Docker preview used sample rows. Native macOS peer credentials and sandbox behavior, live model inference through the daemon and hosted CI for these changes remain unverified. The release workflow still packages only the CLI.
+
+18. Stage 6B local review checkpoint.
+    - Default `check` returns allow/deny/ask with exit 0/2/3. `--strict` denies every ask. The dedicated `--claude` adapter uses exit 0 for the hook envelope and preserves native permissions for safe commands. The user's read-only lock blocks even repository-declared tools that would normally ask.
+    - MCP has no write or approval API. Help probes and static local reads use a minimal environment, a real kernel sandbox and network isolation. The 16 KiB combined output budget applies after redaction. Read access extends beyond the repository, so connect trusted clients only.
+    - WSL2 Ubuntu with Go 1.26.12 passed 778 uncached race tests and subtests with zero skips. Lint reported zero issues and govulncheck found no vulnerabilities. Offline eval passed 25/25. The 30-second AST fuzz run passed with 166,523 executions. Both stripped static binaries cross-built for Linux and Darwin on amd64 and arm64. Linux amd64 sizes were 8,425,634 bytes for `parry` and 7,495,842 bytes for `parryd`. Module manifests and the AST red-team suite were unchanged.
+    - On WSL ext4 the median of 31 runs was 2.21 ms for `check 'git status --short'` including audit and 2.35 ms for `--version`. Median launch to prompt was 5.06 ms and daemon connection was 8.95 ms over 21 runs each. Idle RSS was 8,300 KiB for the CLI, 7,908 KiB for MCP and 7,884 KiB for the daemon.
+    - The compiled hook and stdio protocol were exercised with local fixtures. Bubblewrap allowed sandboxed reads and unavailable-sandbox tests refused execution. Native macOS, live Claude Code and hosted CI remain unverified for this stage.
 
 ## 4a. Post-`v0.2` Backlog
 

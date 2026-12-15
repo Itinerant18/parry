@@ -191,7 +191,7 @@ Stage 4C verified on WSL2 Ubuntu: 494 race-enabled tests and subtests passing, z
   - [Release run 49541884543](https://github.com/Itinerant18/parry/actions/runs/49541884543) published [v0.2.0](https://github.com/Itinerant18/parry/releases/tag/v0.2.0). All four downloaded archives matched `checksums.txt`. Each binary reported the expected OS and architecture (darwin/linux × amd64/arm64), `CGO_ENABLED=0` and revision `37b2ffb` in its Go build metadata. The linux/amd64 binary printed `parry 0.2.0` on WSL2 Ubuntu. `go install github.com/Itinerant18/parry/cmd/parry@v0.2.0` works.
   - Deferred: the Homebrew install. The cask block stays commented out until `Itinerant18/homebrew-tap` and `HOMEBREW_TAP_TOKEN` exist; `go install` and the release tarballs are the v0.2.0 install paths.
 
-## 8. Stage 6 — Optional `v0.3` Headless Daemon & Native GPU GUI Frontend
+## 8. Stage 6 — Headless daemon, agent guardrails and optional GUI
 
 ### 8.1 Stage 6A — Headless Go daemon
 
@@ -201,7 +201,16 @@ Stage 4C verified on WSL2 Ubuntu: 494 race-enabled tests and subtests passing, z
 
 WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips. Both static binaries cross-compiled for all four targets. The daemon measured 7,495,842 bytes on linux/amd64, 8.94 ms median launch to connection over 21 runs on ext4, and 7,732 KiB idle RSS. See the [socket protocol and examples](parryd.md). Native macOS execution remains unverified. Stop here for review.
 
-### 8.2 Stage 6B — Deferred Rust GUI
+### 8.2 Stage 6B — Agent guardrails
+
+- [x] Add `parry check` for a quoted command, `--cmd`, plain stdin, command JSON or Claude Code Bash hooks. Apply layered AST policy, read-only and strict modes, JSON decisions, exit codes 0/2/3 and redacted auditing without provider startup.
+- [x] Add `parry mcp` over stdio with `parry_analyze`, `parry_explain` and `parry_run_readonly`. Require a successful kernel probe, a static local command, fresh read-only approval, network isolation and at most 16 KiB of redacted output for execution.
+- [x] Document and exercise the [Claude hook and MCP examples](agents.md). Verify protocol framing and denial with the sandbox unavailable.
+- [x] Run both static builds, uncached race tests (778 passes, zero skips), lint, vulnerability scan, 25/25 offline eval, 30-second fuzzing and both binaries on four cross-build targets. On WSL2 ext4, median hook latency was 2.21 ms, startup to prompt was 5.06 ms and idle CLI RSS was 8,300 KiB.
+
+Stop for review. The published v0.2.0 CLI predates the agent interface.
+
+### 8.3 Deferred Rust GUI
 
 - [ ] **Native GPU Terminal Window (`gui/` in Rust):**
   - Embed **`libghostty-vt` 1.0** (MIT C ABI, `<1 MB`) for VT100 escape sequences and scrollback state.

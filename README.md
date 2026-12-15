@@ -139,6 +139,39 @@ WSL2 Ubuntu 24.04, Go 1.26.12, linux/amd64, Linux filesystem, 21 runs each.
 
 Run the gate yourself: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Agent guardrails preview
+
+Build from this checkout and put `parry` on PATH. Try `parry check 'ls -la'` for
+a local JSON decision. Exit 0 allows, 2 denies and 3 requires approval.
+Neither subcommand needs a model or daemon.
+
+Merge this Bash hook into `~/.claude/settings.json` for Claude Code.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [{
+      "matcher": "Bash",
+      "hooks": [{"type": "command", "command": "parry check --claude || exit 2"}]
+    }]
+  }
+}
+```
+
+For a stdio MCP client, add this server to its configuration.
+
+```json
+{
+  "mcpServers": {
+    "parry": {"command": "parry", "args": ["mcp"]}
+  }
+}
+```
+
+See [agent setup and safety limits](docs/agents.md) for `parry_analyze`,
+`parry_explain` and `parry_run_readonly`. Only connect clients you trust to read
+local files. Execution requires a working kernel sandbox.
+
 ## Headless daemon preview
 
 From a source checkout on Linux, WSL2 Ubuntu or macOS, run `make daemon`

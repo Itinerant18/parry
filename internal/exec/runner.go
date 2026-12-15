@@ -56,6 +56,19 @@ func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time
 // RunWithPolicy repeats the final hard-block check with the same trusted
 // policy that was used for launch authorization. Never take policy from RPC.
 func RunWithPolicy(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer, rules safety.Policy) Result {
+	return runWithPolicy(ctx, command, cwd, readOnly, timeout, stdout, stderr, rules, false)
+}
+
+// CaptureAgent always selects the probed kernel backend, including for help
+// probes. No terminal, shell startup environment or cloud keys are inherited.
+func CaptureAgent(ctx context.Context, command, cwd string, timeout time.Duration) Result {
+	if !sessionSandbox().Available {
+		return Result{ExitCode: 126, NewCWD: cwd, Stderr: "kernel sandbox unavailable"}
+	}
+	return runWithPolicy(ctx, command, cwd, true, timeout, io.Discard, io.Discard, safety.Policy{}, true)
+}
+
+func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer, rules safety.Policy, agent bool) Result {
 	if strings.TrimSpace(command) == "" {
 		return Result{NewCWD: cwd}
 	}
@@ -83,7 +96,10 @@ func RunWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 	if shell == "" {
 		shell = "/bin/sh"
 	}
-	policy := sandbox.Policy{ReadOnly: readOnly}
+	if agent {
+		shell = "/bin/sh"
+	}
+	policy := sandbox.Policy{ReadOnly: readOnly, IsolateNetwork: agent}
 	if IsInteractive(command) {
 		if stdout != os.Stdout {
 			return failureTo(stderr, cwd, 126, errors.New("interactive command needs a terminal"))
@@ -112,6 +128,9 @@ func RunWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 		command = "trap 'command pwd -P >&3' EXIT\n" + command
 	}
 	c := backend.WrapCommand(shell, command, cwd, policy)
+	if agent {
+		c.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	}
 	if dirFile != nil {
 		c.ExtraFiles = []*os.File{dirFile}
 	}

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Itinerant18/parry/internal/jsonobj"
 )
 
 const maxFrame = 64 << 10
@@ -98,37 +100,7 @@ func (s *server) handle(parent context.Context, conn net.Conn) {
 	}
 }
 
-// object accepts exactly one object, rejecting duplicate keys. All supported
-// method parameters are scalars or arrays of strings, never nested objects.
-type object map[string]json.RawMessage
-
-func parseObject(data []byte) (object, bool) {
-	d := json.NewDecoder(bytes.NewReader(data))
-	if t, err := d.Token(); err != nil || t != json.Delim('{') {
-		return nil, false
-	}
-	obj := object{}
-	for d.More() {
-		key, err := d.Token()
-		name, ok := key.(string)
-		if err != nil || !ok || obj[name] != nil {
-			return nil, false
-		}
-		var value json.RawMessage
-		if d.Decode(&value) != nil {
-			return nil, false
-		}
-		obj[name] = value
-	}
-	return obj, true // frame already passed json.Valid
-}
-func (o object) str(k string) string {
-	var v string
-	if json.Unmarshal(o[k], &v) != nil {
-		return ""
-	}
-	return v
-}
+type object = jsonobj.Object
 
 func (s *session) frame(ctx context.Context, w *wire, line []byte) any {
 	if !utf8.Valid(line) || !json.Valid(line) {
@@ -160,8 +132,8 @@ func (s *session) frame(ctx context.Context, w *wire, line []byte) any {
 }
 
 func (s *session) request(ctx context.Context, w *wire, data []byte) *response {
-	req, ok := parseObject(data)
-	if !ok || req.str("jsonrpc") != "2.0" || req.str("method") == "" {
+	req, ok := jsonobj.Parse(data)
+	if !ok || req.String("jsonrpc") != "2.0" || req.String("method") == "" {
 		return failure(nil, invalidRequest)
 	}
 	id := req["id"]
@@ -175,11 +147,11 @@ func (s *session) request(ctx context.Context, w *wire, data []byte) *response {
 	}
 	params := object{}
 	if raw, exists := req["params"]; exists {
-		if params, ok = parseObject(raw); !ok {
+		if params, ok = jsonobj.Parse(raw); !ok {
 			return failure(id, invalidParams)
 		}
 	}
-	result, e := s.call(ctx, w, id, req.str("method"), params)
+	result, e := s.call(ctx, w, id, req.String("method"), params)
 	if e != nil {
 		return failure(id, e)
 	}

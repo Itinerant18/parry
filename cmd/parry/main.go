@@ -76,6 +76,23 @@ type session struct {
 }
 
 func main() {
+	// Agent entry points must not initialize providers, the REPL or a PTY.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "check":
+			os.Exit(check(os.Args[2:], os.Stdin, os.Stdout))
+		case "mcp":
+			if len(os.Args) != 2 {
+				fmt.Fprintln(os.Stderr, "usage: parry mcp")
+				os.Exit(2)
+			}
+			if err := serveMCP(os.Stdin, os.Stdout); err != nil {
+				fmt.Fprintln(os.Stderr, "parry mcp:", err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
 	readOnly := flag.Bool("read-only", false, "Enforce read-only policy")
 	provider := flag.String("provider", "", "AI provider: "+llm.Providers+" (PARRY_PROVIDER; default ollama)")
 	model := flag.String("model", "", "Model name (PARRY_MODEL)")

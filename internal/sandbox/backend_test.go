@@ -13,6 +13,20 @@ import (
 	"time"
 )
 
+func TestAgentIsolation(t *testing.T) {
+	p := Policy{ReadOnly: true, IsolateNetwork: true}
+	linux := BubblewrapBackend{}.WrapCommand("/bin/sh", "pwd", "/", p)
+	for _, arg := range []string{"--unshare-net", "--ro-bind", "--unshare-pid", "--die-with-parent", "--new-session"} {
+		if !slices.Contains(linux.Args, arg) {
+			t.Errorf("missing %s", arg)
+		}
+	}
+	mac := SandboxExecBackend{}.WrapCommand("/bin/sh", "pwd", "/", p)
+	if !strings.Contains(mac.Args[2], "(deny network*)") || !strings.Contains(mac.Args[2], "(deny file-write*)") {
+		t.Fatal(mac.Args)
+	}
+}
+
 func TestWrapCommand(t *testing.T) {
 	const command = "printf '%s' 'two words; $literal'"
 	for _, tc := range []struct {

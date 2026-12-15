@@ -14,7 +14,7 @@ Every feature in `parry` is scoped strictly to a release milestone so `v0.1` sta
 | :--- | :--- | :--- |
 | **`v0.1` (Core MVP)** | Deterministic `mvdan/sh` AST safety, 67+ red-team tests, local GPU Ollama/OpenAI client, hybrid executor, OS read-only sandbox, secret scrubbing, `:ro`/`:rw`/`:plan`/`:undo`, JSONL audit | `mvdan.cc/sh/v3` + Go stdlib only |
 | **`v0.2` (Differentiator Polish)** | Bubble Tea TUI + two-phase checkbox picker (`syntax.Quote`), kernel-sandbox-gated `--auto-read`, `??` explain mode + `--help` grounding, `--json` machine mode, no-LLM failure fast path, post-run verification, `creack/pty`, multi-provider LLM connectors, `.parry.yaml`, fuzzing + eval corpus | + Bubble Tea / Lip Gloss / Bubbles, `creack/pty`, `yaml.v3` |
-| **`v0.3` (Ecosystem & Optional GUI)** | `parry check` hook for Claude Code / Codex / Copilot CLI, MCP `classify_command` server, SSH host policies, optional `parryd` Unix-socket daemon + Rust `GPUI` + `libghostty-vt` GPU window | Separate optional `parryd` / `gui/` |
+| **`v0.3` (Ecosystem & Optional GUI)** | `parry check` agent hook, `parry mcp` stdio server, SSH host policies, optional `parryd` Unix-socket daemon + Rust `GPUI` + `libghostty-vt` GPU window | Separate optional `parryd` / `gui/` |
 
 ## 2. A–Z Master Feature Specification
 
@@ -162,7 +162,7 @@ Every feature in `parry` is scoped strictly to a release milestone so `v0.1` sta
 ## 3. Post-`v0.2` Ecosystem & Stretch Features (`v0.3`)
 
 - **`parry check "<cmd>"` Pre-Execution Hook:** Drop-in AST safety gate for Claude Code, Codex CLI, and Copilot CLI.
-- **MCP Server Mode (`parry mcp`):** Exposes `classify_command` as a deterministic Model Context Protocol tool for external AI agents.
+- **MCP Server Mode (`parry mcp`)** exposes [three local tools](agents.md) over stdio. `parry_analyze` checks policy, `parry_explain` explains flags and `parry_run_readonly` permits sandboxed local inspection.
 - **Multilingual Natural Language Input:** Supports Hinglish, Bengali, and Hindi prompts natively via `qwen2.5-coder`/cloud models (zero extra runtime dependencies).
 - **SSH Host Policies:** Automatic `:ro` or `:plan` lock when connecting to production hosts.
 - **Optional GPU Terminal GUI (`parryd` + Rust `GPUI` + `libghostty-vt`):** Headless JSON-RPC daemon over `~/.parry/parryd.sock` (`0600`) paired with a 120fps Metal/Vulkan window reusing 100% of the Go safety core.

@@ -201,6 +201,16 @@ The optional Go daemon runs independently of the CLI. See [the JSON-RPC contract
 - **Approval boundary.** The CLI and daemon share `internal/core.Gate` and provider resolution. The daemon sends exact command reviews and requires one explicit confirmation per launch. Only server-validated discovery IDs can enter target assembly.
 - **Frontend scope.** A future Rust client would own rendering and user input. Stage 6A includes only the Go daemon.
 
+### 4.6 Agent guardrails (Stage 6B)
+
+The CLI dispatches [`check` and `mcp`](agents.md) before provider and terminal setup.
+Both reuse layered configuration, AST analysis and the redacted audit log.
+The MCP process owns stdio and shares duplicate-key rejection with the daemon.
+Only local help probes and static inspection commands can reach the runner.
+Both require a single-use approval, revalidation, a successful sandbox probe,
+a minimal environment and network isolation. The server never accepts a client
+policy, working directory override or write approval.
+
 ## 5. Security Threat Model & Defenses
 
 | Threat Vector | Concrete Attack Example | Architectural Defense |

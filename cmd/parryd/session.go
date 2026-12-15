@@ -58,14 +58,14 @@ func (s *session) reset() {
 func (s *session) call(ctx context.Context, w *wire, id json.RawMessage, method string, p object) (any, *rpcError) {
 	switch method {
 	case "session.route":
-		input := p.str("input")
+		input := p.String("input")
 		if len(p) != 1 || strings.TrimSpace(input) == "" {
 			return nil, invalidParams
 		}
 		d := router.Classify(input)
 		return map[string]any{"kind": d.Kind, "payload": redact.Scrub(d.Payload), "cwd": redact.Scrub(s.cwd), "mode": s.mode}, nil
 	case "session.set_mode":
-		mode := p.str("mode")
+		mode := p.String("mode")
 		if len(p) != 1 || (mode != "ro" && mode != "rw" && mode != "plan") {
 			return nil, invalidParams
 		}
@@ -82,14 +82,14 @@ func (s *session) call(ctx context.Context, w *wire, id json.RawMessage, method 
 		if ids, ok := p["targets"]; ok {
 			return s.selectTargets(ids)
 		}
-		cmd := p.str("command")
+		cmd := p.String("command")
 		if strings.TrimSpace(cmd) == "" {
 			return nil, invalidParams
 		}
 		s.reset()
 		return s.review(cmd, "shell")
 	case "planner.plan":
-		prompt := p.str("prompt")
+		prompt := p.String("prompt")
 		if len(p) != 1 || strings.TrimSpace(prompt) == "" {
 			return nil, invalidParams
 		}
@@ -251,11 +251,11 @@ func (s *session) record(route, cmd, id string, v safety.SafetyVerdict, approved
 func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object) (any, *rpcError) {
 	a := s.pending
 	s.pending = nil
-	cmd := p.str("command")
-	if len(p) != 3 || cmd == "" || p.str("approval_id") == "" || p.str("confirmation") == "" {
+	cmd := p.String("command")
+	if len(p) != 3 || cmd == "" || p.String("approval_id") == "" || p.String("confirmation") == "" {
 		return nil, invalidParams
 	}
-	if a == nil || a.ID() != p.str("approval_id") || s.mode == "plan" {
+	if a == nil || a.ID() != p.String("approval_id") || s.mode == "plan" {
 		return nil, denied
 	}
 	gate, err := s.gate()
@@ -263,7 +263,7 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 		return nil, &rpcError{-32002, "Cannot load safety policy"}
 	}
 	v := safety.AnalyzeWithPolicy(cmd, gate.ReadOnly || a.Sandboxed(), gate.Policy)
-	if cmd != a.Command() || p.str("confirmation") != confirmation(v) {
+	if cmd != a.Command() || p.String("confirmation") != confirmation(v) {
 		s.record(a.Route()+":refused", cmd, a.ID(), v, false, -1)
 		return nil, denied
 	}

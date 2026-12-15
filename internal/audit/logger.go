@@ -16,6 +16,7 @@ import (
 
 // Entry represents a single redacted session event persisted to ~/.parry/audit.jsonl.
 type Entry struct {
+	Decision     string               `json:"decision,omitempty"`
 	Timestamp    string               `json:"timestamp"`
 	UserInput    string               `json:"user_input"`
 	Route        string               `json:"route"`
