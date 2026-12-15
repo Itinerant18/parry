@@ -199,7 +199,7 @@ Stage 4C verified on WSL2 Ubuntu: 494 race-enabled tests and subtests passing, z
 - [x] Verify peer UID, private directory and socket modes, stale socket recovery, per-connection state, disconnect cancellation and shutdown cleanup.
 - [x] Share CLI approval and launch checks. Require explicit confirmation, AST revalidation and a successful intent audit for writes. Restrict discovery to the sandbox and re-check selected targets and fixes.
 
-WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips. Both static binaries cross-compiled for all four targets. The daemon measured 7,495,842 bytes on linux/amd64, 8.94 ms median launch to connection over 21 runs on ext4, and 7,732 KiB idle RSS. See the [socket protocol and examples](parryd.md). Native macOS execution remains unverified. Stop here for review.
+WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips. Both static binaries cross-compiled for all four targets. The daemon measured 7,495,842 bytes on linux/amd64, 8.94 ms median launch to connection over 21 runs on ext4, and 7,732 KiB idle RSS. See the [socket protocol and examples](parryd.md). Native macOS execution remains unverified.
 
 ### 8.2 Stage 6B — Agent guardrails
 
@@ -208,7 +208,7 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 - [x] Document and exercise the [Claude hook and MCP examples](agents.md). Verify protocol framing and denial with the sandbox unavailable.
 - [x] Run both static builds, uncached race tests (778 passes, zero skips), lint, vulnerability scan, 25/25 offline eval, 30-second fuzzing and both binaries on four cross-build targets. On WSL2 ext4, median hook latency was 2.21 ms, startup to prompt was 5.06 ms and idle CLI RSS was 8,300 KiB.
 
-Stop for review. The published v0.2.0 CLI predates the agent interface.
+- [x] **Release [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0)** from the annotated tag at `200251f`. [CI](https://github.com/Itinerant18/parry/actions/runs/49600650506) and the [release workflow](https://github.com/Itinerant18/parry/actions/runs/49606925284) passed. All four downloaded archives (Linux and macOS on amd64 and arm64) contained executable `parry` and `parryd` binaries and matched the published [SHA-256 checksums](https://github.com/Itinerant18/parry/releases/download/v0.3.0/checksums.txt).
 
 ### 8.3 Deferred Rust GUI
 
