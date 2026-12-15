@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/user/parry/internal/safety"
-	"github.com/user/parry/internal/sandbox"
+	"github.com/Itinerant18/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/sandbox"
 )
 
 // Result captures execution status, updated working directory, and bounded streams.

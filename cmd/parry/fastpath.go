@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/user/parry/internal/exec"
-	"github.com/user/parry/internal/llm"
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/exec"
+	"github.com/Itinerant18/parry/internal/llm"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 var portInLine = regexp.MustCompile(`:(\d{1,5})\b`)

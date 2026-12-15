@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/user/parry/internal/audit"
-	"github.com/user/parry/internal/exec"
-	"github.com/user/parry/internal/llm"
-	"github.com/user/parry/internal/safety"
-	"github.com/user/parry/internal/tui"
+	"github.com/Itinerant18/parry/internal/audit"
+	"github.com/Itinerant18/parry/internal/exec"
+	"github.com/Itinerant18/parry/internal/llm"
+	"github.com/Itinerant18/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/tui"
 )
 
 func ptr(s string) *string { return &s }

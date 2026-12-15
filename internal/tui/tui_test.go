@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Itinerant18/parry/internal/safety"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/user/parry/internal/safety"
 )
 
 func keys(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }

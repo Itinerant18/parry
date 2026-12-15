@@ -16,7 +16,7 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/user/parry/internal/redact"
+	"github.com/Itinerant18/parry/internal/redact"
 )
 
 type Connector interface {

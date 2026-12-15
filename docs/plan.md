@@ -19,7 +19,7 @@ Every stage below is ordered **safety-first, LLM-second, TUI-third, GUI-last** s
   - Install Ollama (`brew install ollama`), start `ollama serve`, and pull `qwen2.5-coder:7b` (`Q5_K_M` or higher) for Apple Metal / NVIDIA CUDA local inference.
   - Install quality & demo tools: `golangci-lint`, `govulncheck`, `vhs`, and `goreleaser` (optional for Stage 5).
 - [x] **Initialize Repository Structure:**
-  - Create git repository `parry`, add MIT `LICENSE`, `.gitignore` (`parry`, `dist/`, `*.prof`, `.env`), and `go.mod` (`module github.com/user/parry`, `go 1.23`, `mvdan.cc/sh/v3`).
+  - Create git repository `parry`, add MIT `LICENSE`, `.gitignore` (`parry`, `dist/`, `*.prof`, `.env`), and `go.mod` (`module github.com/Itinerant18/parry`, `go 1.23`, `mvdan.cc/sh/v3`).
   - Place all eight specs in `docs/` and copy `docs/Rule.md` to the root `AGENTS.md`.
   - Create `Makefile` with targets: `build`, `test`, `race`, `lint`, `vuln`, `bench`, `install`, `clean`.
 - [ ] **Exit Gate 0:** `git status` clean, `ollama run qwen2.5-coder:7b "hi"` responds on GPU, and `go mod tidy` succeeds.
@@ -157,19 +157,37 @@ Stage 4C verified on WSL2 Ubuntu: 494 race-enabled tests and subtests passing, z
 
 ## 7. Stage 5 — Eval Harness, CI/CD, Packaging & Launch Polish
 
+### 7.0 Security & AST Hardening (Stage 5 additions)
+- [x] Expand the AST red-team suite to 200+ cases. All earlier cases are untouched; there are now 304 table rows. `TestASTRedTeamExpansion` adds 106 floor-based cases (obfuscation, wrappers, substitutions, pipe-to-interpreter, redirects, destructive tools, control flow, fail-closed parsing).
+- [x] Probing for bypasses found and fixed real gaps, each with paired cases (`TestStage5ArgumentTraps`, `TestParseErrorKeepsPrecedingVerdicts`):
+  - Execution-relevant environment overrides (`LD_PRELOAD`, `PATH`, `GIT_PAGER`, `BASH_ENV`, `GIT_CONFIG_*`, ...) as prefix assignments, `env`, or `export`/`declare` (`DeclClause`) now escalate to UNKNOWN.
+  - `git --config-env` and glued `-c` now escalate to UNKNOWN; `git -c` was raised from MUTATING to UNKNOWN.
+  - `less`/`more` `+` start-up commands containing `!` or `|` now escalate to UNKNOWN.
+  - `uniq`'s second operand is treated as an output file (MUTATING, or DESTRUCTIVE when sensitive).
+  - Found by the fuzzer: trailing unparseable text no longer drops a hard block or lowers the tier of statements before the syntax error (`Parser.Stmts` salvage).
+- [x] `FuzzAnalyze` checks invariants, not only panics: valid and deterministic verdicts, parse errors fail closed, policy matches tier, read-only mode hard-blocks every write, zero policy equals `Analyze`, and a preceding `rm -rf` or pipe-to-shell can never be laundered. 30 s runs are clean (about 0.6–0.9 M executions). `BenchmarkAnalyze`: 2 µs simple, 6 µs pipeline, 0.11 ms for a 40-statement line.
+
 ### 7.1 Offline NL-to-Command Eval Harness (`eval/`)
-- [ ] Create a 25-prompt benchmark (`eval/cases.json`) covering file search, Docker, Git, networking, macOS BSD vs. Linux GNU flags, ambiguous prompts, and two-phase destructive queries.
-- [ ] Score each model (`qwen2.5-coder:7b`, `gpt-4o-mini`, `gemini-2.5-flash`) on: valid JSON rate, AST safety accuracy, OS flag accuracy, and two-phase decomposition rate.
+- [x] Create a 25-prompt benchmark (`eval/cases.json`) covering file search, Docker, Git, networking, macOS BSD vs. Linux GNU flags, ambiguous prompts, and two-phase destructive queries.
+  - It also covers redaction, the pipe-to-shell guardrail, routing (passthrough, `??`) and a hostile discovery row.
+  - Offline mode (`go run ./eval`, and `TestOfflineEval` in `go test ./...`) checks routing, golden AST tiers, read-only discovery, OS-flag sanity, prompt redaction, and two-phase target selection and assembly through the shared `internal/targets` package. Result: 25/25.
+  - The benchmark found a router gap: `find log files older than 30 days … and delete them` went to the shell. Fixed with a sentence heuristic (no `-` expression flags, no metacharacters, at least 4 words) plus router tests.
+- [x] Score each model on: valid JSON rate, AST safety accuracy, OS flag accuracy, and two-phase decomposition rate. `go run ./eval -live [-provider -model -api-base]` also reports clarification, and nothing is executed. Live `qwen2.5-coder:7b` (CPU): valid JSON 96%, AST safety 55% (mostly over-asking for clarification), OS flags 3/4, clarification 2/2, two-phase 3/3. `gpt-4o-mini` and `gemini-3.8-flash` have not been scored (no keys were used).
 
 ### 7.2 CI/CD & Single-Binary Distribution
-- [ ] Add `.github/workflows/ci.yml`: run `go test -race ./...`, `golangci-lint run`, `govulncheck ./...`, and cross-compile matrix (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`).
-- [ ] Add `.goreleaser.yaml` producing stripped tarballs, SHA256 checksums, GitHub Releases, and a Homebrew tap formula (`brew install <user>/tap/parry`).
+- [x] Add `.github/workflows/ci.yml`: run `go test -race ./...`, `golangci-lint run`, `govulncheck ./...`, and cross-compile matrix (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`).
+  - Also runs `go mod verify`, a static build with a `< 15 MiB` size guard and `--version`, the offline eval, and a 30 s `FuzzAnalyze`. It installs bubblewrap and lifts Ubuntu 24.04's AppArmor userns restriction so the sandbox tests run for real. The matrix size-guards each build. Actions: `checkout@v6`, `setup-go@v6` (Go 1.26.x), `golangci-lint-action@v9` with golangci-lint v2.16.0. `actionlint` passes locally; first GitHub run happens on push.
+- [x] Add `.goreleaser.yaml` producing stripped tarballs, SHA256 checksums, GitHub Releases, and a Homebrew tap formula (`brew install <user>/tap/parry`).
+  - `CGO_ENABLED=0`, `-trimpath -s -w -X main.version`, linux/darwin × amd64/arm64 `tar.gz`, `checksums.txt` (sha256). The Homebrew `homebrew_casks` block (GoReleaser 2.10+ deprecated the `brews` formula generator) is written but commented out until `Itinerant18/homebrew-tap` and the `HOMEBREW_TAP_TOKEN` secret exist, so tagging v0.2.0 works without them. `.github/workflows/release.yml` runs GoReleaser on `v*` tags. `parry --version` added.
 
 ### 7.3 Reviewer-Ready Documentation & Demo Media
-- [ ] Write `demo.tape` (Charm `vhs`) recording a crisp 60-second GIF: `<1 ms` passthrough → two-phase Docker checkbox picker → `:ro` kernel write block → auto-diagnosis fix.
-- [ ] Finalize `README.md` (with GIF, 3-step quickstart, benchmark table, architecture summary), `SECURITY.md` (threat model + disclosure), and `CONTRIBUTING.md`.
+- [x] Write `demo.tape` (Charm `vhs`) recording a crisp 60-second GIF: `<1 ms` passthrough → two-phase Docker checkbox picker → `:ro` kernel write block → auto-diagnosis fix.
+  - `docs/demo.tape` (also shows `??` explain) passes `vhs validate`. `docs/demo.gif` is not rendered (no ttyd, ffmpeg or Chromium here; a faithful recording also needs a GPU model and containers), so the README links the tape instead of an image.
+- [x] Finalize `README.md` (with GIF, 3-step quickstart, benchmark table, architecture summary), `SECURITY.md` (threat model + disclosure), and `CONTRIBUTING.md`.
+  - The README carries the verified v0.2 benchmark table, provider and config examples, and machine mode. SECURITY.md covers guarantees, the threat model, known limitations and GitHub private vulnerability reporting. CONTRIBUTING.md covers WSL2/macOS setup, the mandatory gate and red-team rules.
 
 - [ ] **Exit Gate 5:** Fresh clone on a clean machine builds, passes CI green, installs via Homebrew, and passes every benchmark target.
+  - Stage 5 complete and pushed. Remaining for this gate: GitHub Actions green on `origin/master`, then tag `v0.2.0`; Homebrew install once the tap exists.
 
 ## 8. Stage 6 — Optional `v0.3` Headless Daemon & Native GPU GUI Frontend
 

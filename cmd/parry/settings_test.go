@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/user/parry/internal/config"
-	"github.com/user/parry/internal/exec"
-	"github.com/user/parry/internal/llm"
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/config"
+	"github.com/Itinerant18/parry/internal/exec"
+	"github.com/Itinerant18/parry/internal/llm"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 func TestSettingsPrecedence(t *testing.T) {

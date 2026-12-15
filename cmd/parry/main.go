@@ -15,17 +15,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/user/parry/internal/audit"
-	"github.com/user/parry/internal/config"
-	"github.com/user/parry/internal/exec"
-	"github.com/user/parry/internal/llm"
-	"github.com/user/parry/internal/redact"
-	"github.com/user/parry/internal/router"
-	"github.com/user/parry/internal/safety"
-	"github.com/user/parry/internal/tui"
+	"github.com/Itinerant18/parry/internal/audit"
+	"github.com/Itinerant18/parry/internal/config"
+	"github.com/Itinerant18/parry/internal/exec"
+	"github.com/Itinerant18/parry/internal/llm"
+	"github.com/Itinerant18/parry/internal/redact"
+	"github.com/Itinerant18/parry/internal/router"
+	"github.com/Itinerant18/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/tui"
 )
 
 const maxDiagRetries = 2
+
+// version is set at release time: -ldflags "-X main.version=v0.2.0".
+var version = "dev"
 
 type session struct {
 	cwd                string
@@ -81,8 +84,13 @@ func main() {
 	autoRead := flag.Bool("auto-read", false, "Auto-run READ_ONLY AI commands inside the OS kernel sandbox (disabled without one)")
 	prompt := flag.String("p", "", "Non-interactive machine mode: plan this prompt (requires --json)")
 	jsonOut := flag.Bool("json", false, "Print one JSON result object for -p")
+	showVersion := flag.Bool("version", false, "Print the version and exit")
 	usePTY := flag.Bool("pty", false, "Run raw [RW] shell commands in a persistent PTY shell (env, aliases and cwd persist)")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("parry", version)
+		return
+	}
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if (*prompt != "") != *jsonOut {

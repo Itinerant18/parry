@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 // env isolates HOME and XDG_CONFIG_HOME and returns the user config path.

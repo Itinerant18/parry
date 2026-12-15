@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/user/parry/internal/exec"
-	"github.com/user/parry/internal/llm"
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/exec"
+	"github.com/Itinerant18/parry/internal/llm"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 // stdout captures what fn prints.

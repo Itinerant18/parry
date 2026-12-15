@@ -1,4 +1,4 @@
-module github.com/user/parry
+module github.com/Itinerant18/parry
 
 go 1.25.0
 

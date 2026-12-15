@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/user/parry/internal/exec"
-	"github.com/user/parry/internal/safety"
-	"github.com/user/parry/internal/tui"
+	"github.com/Itinerant18/parry/internal/exec"
+	"github.com/Itinerant18/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/tui"
 )
 
 // setPTY toggles Path C. The shell itself starts lazily on the first raw

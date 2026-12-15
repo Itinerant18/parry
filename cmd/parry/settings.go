@@ -3,8 +3,8 @@ package main
 import (
 	"strings"
 
-	"github.com/user/parry/internal/config"
-	"github.com/user/parry/internal/llm"
+	"github.com/Itinerant18/parry/internal/config"
+	"github.com/Itinerant18/parry/internal/llm"
 )
 
 // cliFlags holds parsed flag values; set records which were given

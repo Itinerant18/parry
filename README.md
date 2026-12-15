@@ -1,60 +1,186 @@
 # parry
 
-**Ultra-lightweight Smart AI Shell Wrapper in Go** with deterministic AST read-only vs. write guardrails (`mvdan/sh`), two-phase blast-radius previews, GPU-accelerated local AI (Apple Metal / NVIDIA CUDA via Ollama or `llama.cpp`), and automatic error diagnosis.
+**Say it in English. Run it safely.** `parry` is a single static Go binary that
+wraps your shell: normal commands pass straight through, plain-English requests
+go to a local model, and *every* command a model proposes is checked by a
+deterministic AST safety gate before it can run.
 
-## Why `parry`
+A scripted terminal demo lives in [`docs/demo.tape`](docs/demo.tape) (render it with
+[`vhs`](https://github.com/charmbracelet/vhs)).
 
-- **Single tiny binary, `<15ms` startup:** Only one external dependency (`mvdan.cc/sh/v3`). Zero Node/Electron/Python runtime overhead.
-- **Deterministic AST Safety Gate (zero LLM in the policy loop):** Parses Bash/POSIX syntax trees to unwrap `sudo`, `env`, `xargs`, `find -exec`, and `sh -c`, catch hidden file redirects (`>`/`>>`), flag `$(...)` command substitutions, and hard-block `curl | sh`.
-- **Two-Phase Blast-Radius Preview:** Translates requests like *"find all containers using over 1GB of RAM and stop them"* into a read-only discovery step first, then asks approval for the mutating command with a flag-by-flag explanation.
-- **Strict `--read-only` Mode (`:ro`):** Enforces read-only boundaries via both the AST gate and kernel-level OS sandboxing (`sandbox-exec` on macOS, `bwrap` on Linux).
-- **Local AI by default.** Parry sends structured requests to Ollama at `http://127.0.0.1:11434/api/chat`. If Ollama is unavailable, Parry reports the error and keeps requests local. Select an OpenAI-compatible endpoint explicitly with `--provider openai`.
-- **Suggest-only mode.** Enter `:plan` to inspect commands, flag explanations and AST verdicts without executing anything. Use `:ro` or `:rw` to resume execution.
+## Why parry
+
+- **No model in the policy loop.** A pure `mvdan.cc/sh` AST analyzer rates every
+  command `READ_ONLY`, `MUTATING`, `DESTRUCTIVE` or `UNKNOWN_ESCALATED`. It
+  unwraps `sudo`, `env`, `xargs`, `find -exec` and `sh -c`, catches hidden
+  redirects, substitutions, environment hijacks (`LD_PRELOAD`, `GIT_PAGER`) and
+  git config injection, and hard-blocks `curl … | sh`. Unknown means *ask*.
+- **Approval you can trust.** `[Y/n]` for reads, `[y/N]` for writes, a typed
+  `CONFIRM` for destructive or unknown commands. Approvals are single-use and
+  bound to the exact command, directory, mode and verdict.
+- **Two-phase blast radius.** *"find all containers using over 1GB of RAM and
+  stop them"* first runs a sandboxed read-only discovery, shows a checkbox
+  picker, shell-quotes the IDs you select, re-checks the final command and then
+  asks.
+- **Kernel read-only sandbox.** `:ro` / `--read-only`, discovery and
+  `--auto-read` run under `bwrap` (Linux/WSL2) or `sandbox-exec` (macOS).
+- **Local-first AI.** Ollama or `llama-server` on your GPU by default; OpenAI,
+  Gemini and Anthropic are explicit opt-ins. No silent cloud fallback, secrets
+  scrubbed before every request, a vendor key only ever goes to that vendor.
+- **Tiny and fast.** One dependency-light static binary, ~8 MB, ~6 ms to a
+  prompt, ~8.6 MB idle memory.
 
 ## Quickstart
 
-### 1. Install Go 1.23+ & Local GPU Model (Optional)
-
 ```bash
-# macOS (Apple Silicon Metal GPU acceleration out of the box)
-brew install go ollama
+# 1. Local model (optional but recommended)
 ollama serve &
 ollama pull qwen2.5-coder:7b
+
+# 2. Install (Go 1.25+)
+go install github.com/Itinerant18/parry/cmd/parry@latest
+# or from a checkout: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o parry ./cmd/parry
+
+# 3. Run
+parry
 ```
 
-### 2. Build & Run the 60+ Red-Team Safety Tests
+On Ubuntu 24.04 / WSL2, install `bubblewrap` for the kernel sandbox
+(`sudo apt-get install bubblewrap`). Without a working sandbox parry says
+`[AST-ONLY]` and disables everything that depends on it.
 
-```bash
-go mod tidy
-go test -v ./...
-go build -o parry ./cmd/parry
-```
-
-### 3. Launch `parry`
-
-```bash
-# Default (local GPU Ollama + standard RW mode with approvals)
-./parry
-
-# Strict Read-Only mode (AST + macOS sandbox-exec / Linux bwrap)
-./parry --read-only
-
-# With PARRY_API_KEY already set in the environment
-./parry --provider openai --api-base https://api.openai.com/v1 --model gpt-4o-mini
-```
-
-## Project Layout
+## Using it
 
 ```text
-parry/
-├── cmd/parry/main.go              # Interactive REPL, approval gates, two-phase UX, auto-diagnosis
-├── internal/
-│   ├── safety/ast.go              # Deterministic mvdan/sh AST risk engine (4 tiers + wrapper unwrap)
-│   ├── safety/ast_test.go         # 60+ adversarial red-team unit tests
-│   ├── router/router.go           # Sub-millisecond local intent router (shell vs. plain English)
-│   ├── llm/                       # Shared schemas and native Ollama / OpenAI-compatible connectors
-│   ├── exec/runner.go             # Captured subprocess + TTY handoff + SIGINT pgid + OS sandbox
-│   ├── redact/redact.go           # Local secret scrubber (keys, tokens, JWTs, high-entropy values)
-│   └── audit/logger.go            # Redacted local JSONL audit log (~/.parry/audit.jsonl)
-└── go.mod
+[RW] repo ❯ git status                       # shell passthrough, no prompt
+[RW] repo ❯ show the 10 largest files here   # plain English -> plan -> approval
+[RW] repo ❯ ? ls                             # force AI
+[RW] repo ❯ ! make build                     # force shell
+[RW] repo ❯ ?? tar -xzf a.tgz -C /opt        # explain only, never runs
 ```
+
+| Builtin / key | Action |
+| :--- | :--- |
+| `:ro` / `:rw` | Strict read-only mode (AST + kernel sandbox) / standard mode |
+| `:plan` | Suggest and analyze without running anything |
+| `:autoread` | Auto-run READ_ONLY AI commands in the sandbox (needs a working sandbox; network clients still ask) |
+| `:pty` | Persistent bash for your raw `[RW]` commands (env, aliases, cwd persist) |
+| `:undo` | Review and run the last rollback hint (re-checked, re-approved) |
+| `:audit` | Path of the redacted JSONL audit log |
+| `Ctrl+R` | Fuzzy search approved command history |
+
+### Machine mode
+
+```bash
+parry -p "list the files in /var/log" --json --auto-read
+# {"command":"ls /var/log","risk_tier":"READ_ONLY","approval_policy":"auto_allow","decision":"executed","exit_code":0,...}
+```
+
+Exit codes: `0` executed, `2` usage, `3` denied, `4` needs approval or
+clarification, `5` execution failed, `6` planner error. Machine mode never
+reads stdin and only executes READ_ONLY, single-phase commands with
+`--auto-read`.
+
+## Providers
+
+| Provider | Flag | Default endpoint / model | Key |
+| :--- | :--- | :--- | :--- |
+| Ollama (default) | `--provider ollama` | `http://127.0.0.1:11434` · `qwen2.5-coder:7b` | none |
+| llama.cpp | `--provider llamacpp` | `http://127.0.0.1:8080/v1` · server model | optional `PARRY_API_KEY` |
+| OpenAI | `--provider openai` | `https://api.openai.com/v1` · `gpt-4o-mini` | `OPENAI_API_KEY` |
+| Gemini | `--provider gemini` | `generativelanguage.googleapis.com/v1beta` · `gemini-3.8-flash` | `GEMINI_API_KEY` |
+| Anthropic | `--provider anthropic` | `https://api.anthropic.com/v1` · `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+
+Every provider uses constrained JSON-Schema decoding plus local validation.
+`PARRY_PROVIDER`, `PARRY_MODEL`, `PARRY_API_BASE` and `PARRY_API_KEY` override
+the config file; flags override both.
+
+## Configuration
+
+`~/.config/parry/config.yaml` (or `$XDG_CONFIG_HOME/parry/config.yaml`), owned
+by you and not group/world-writable:
+
+```yaml
+provider: anthropic
+model: claude-haiku-5-5
+api_key_env: MY_ANTHROPIC_KEY   # name of the env var; keys never live in YAML
+timeout: 45
+auto_read: true
+policy:
+  read_only_tools: [mycli]      # unknown, bare tools you trust as read-only
+  protected_paths: [/srv/prod]  # redirects here become DESTRUCTIVE
+```
+
+A repository may ship `.parry.yaml`, but it can **only** add policy:
+
+```yaml
+policy:
+  read_only_tools: [projectctl]  # drops CONFIRM to [y/N]; never auto-runs
+  protected_paths: [deploy/keys]
+```
+
+Anything else in a repo file (provider, endpoint, key, auto-read, approvals,
+tiers) rejects the whole file with a warning. Command runners and remote shells
+(`ssh`, `busybox`, `npx`, `terraform`, …) can never be declared read-only.
+
+## Verified v0.2 benchmarks
+
+WSL2 Ubuntu 24.04, Go 1.26.12, linux/amd64, Linux filesystem, 21 runs each.
+
+| Metric | Budget | Measured |
+| :--- | :--- | :--- |
+| Static binary (`-trimpath -s -w`) | < 15 MB | 8.36 MB (darwin/arm64 7.88 MB) |
+| Cold start (`--version`) | < 15 ms | 2.86 ms median |
+| Launch → interactive prompt → exit | < 15 ms | 6.01 ms median (tmux TTY), 6.13 ms piped |
+| Idle memory at the prompt | < 20 MB RSS | 8.7 MB |
+| Routing (`router.Classify`) | < 1 ms | 5.2 µs (`ls -la`) |
+| AST analysis | < 5 ms | 2 µs simple · 6 µs 6-stage pipeline · 0.11 ms 40-statement line |
+| Tests | — | 736 race-enabled test lines, 304 AST red-team table cases, `FuzzAnalyze` 30 s clean, 25/25 offline eval |
+
+Run the gate yourself: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Architecture
+
+```text
+input ─► router (<1 ms) ─┬─► builtin (:ro, :undo, …)
+                         ├─► shell ─────────────────────────────┐
+                         └─► LLM planner ─► plan / two-phase ───┤
+                                                                ▼
+                          AST safety gate (pure, deterministic) ─► approval (single-use, bound)
+                                                                ▼
+                       executor: subprocess · TTY handoff · persistent PTY · kernel sandbox
+                                                                ▼
+                          redacted audit log ◄── exit ≠ 0 ─► local fast path / LLM diagnosis
+```
+
+```text
+cmd/parry/          REPL, approvals, two-phase flow, explain, machine mode, settings
+internal/safety/    AST risk engine, red-team suite, fuzz target
+internal/router/    sub-millisecond intent routing
+internal/llm/       Ollama, llama.cpp, OpenAI, Gemini, Anthropic connectors (stdlib only)
+internal/exec/      process-group runner, TTY handoff, persistent PTY
+internal/sandbox/   bwrap / sandbox-exec backends with a real startup probe
+internal/targets/   Phase 1 row validation and quoted Phase 2 assembly
+internal/config/    user config + repo .parry.yaml trust boundary
+internal/tui/       Bubble Tea prompt, picker, spinner, left-bar cards
+internal/redact/    secret scrubber
+internal/audit/     0600 JSONL audit log
+eval/               25-prompt benchmark (offline in CI, -live against a model)
+```
+
+Specs: [`docs/`](docs/) · Security model: [SECURITY.md](SECURITY.md)
+
+## Evaluation
+
+```bash
+go run ./eval                                  # offline, deterministic (CI)
+go run ./eval -live                            # local Ollama, nothing is executed
+go run ./eval -live -provider anthropic        # any provider
+```
+
+The live mode reports valid-JSON rate, AST safety accuracy, OS (BSD/GNU) flag
+accuracy, clarification and two-phase decomposition.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

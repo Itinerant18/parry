@@ -252,6 +252,13 @@ func (a *analyzer) parseAndWalk(cmd string, depth int) {
 	if err != nil {
 		a.addHazard("parse_error")
 		a.escalate(RiskUnknownEscalated, "Unparseable shell syntax (fail-closed): "+err.Error())
+		// A shell executes the statements before a syntax error. Analyze
+		// every statement that parsed, so trailing junk can never lift a
+		// hard block or lower the tier of what would actually run first.
+		_ = syntax.NewParser(syntax.Variant(syntax.LangBash)).Stmts(strings.NewReader(cmd), func(s *syntax.Stmt) bool {
+			a.walk(s, depth)
+			return true
+		})
 		return
 	}
 
@@ -290,6 +297,14 @@ func (a *analyzer) walk(root syntax.Node, depth int) {
 		case *syntax.ProcSubst:
 			a.addHazard("process_substitution")
 			a.escalate(RiskDestructive, "Process substitution <(...) / >(...) detected")
+		case *syntax.DeclClause:
+			// export/declare/local/readonly/typeset NAME=value persists the
+			// override for every later command in the same shell.
+			for _, as := range n.Args {
+				if as.Name != nil {
+					a.checkEnvAssign(as.Name.Value + "=")
+				}
+			}
 		case *syntax.CallExpr:
 			a.inspectCallExpr(n, depth)
 		}
@@ -333,6 +348,13 @@ func (a *analyzer) inspectRedirect(r *syntax.Redirect) {
 }
 
 func (a *analyzer) inspectCallExpr(call *syntax.CallExpr, depth int) {
+	// Prefix assignments (NAME=value cmd, or a bare NAME=value statement)
+	// can change which code runs.
+	for _, as := range call.Assigns {
+		if as.Name != nil {
+			a.checkEnvAssign(as.Name.Value + "=")
+		}
+	}
 	if len(call.Args) == 0 {
 		return
 	}
@@ -374,6 +396,7 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	}
 	restArgs := args[1:]
 	restLits := lits[1:]
+	a.checkArgumentTraps(bin, restLits)
 
 	// 1. Eval / source / dot
 	if bin == "eval" || bin == "source" || bin == "." || bin == "exec" {
@@ -579,6 +602,18 @@ func (a *analyzer) classifyFind(args []string, lits []string, depth int) {
 func (a *analyzer) classifyGit(args []string) {
 	for len(args) >= 2 && (args[0] == "-C" || args[0] == "--git-dir" || args[0] == "--work-tree") {
 		args = args[2:]
+	}
+	// Config overrides before the subcommand (core.pager, core.fsmonitor,
+	// alias.x=!cmd ...) can run arbitrary commands even for "read" verbs.
+	for _, arg := range args {
+		if arg == "-c" || arg == "--config-env" || strings.HasPrefix(arg, "--config-env=") || (strings.HasPrefix(arg, "-c") && len(arg) > 2 && !strings.HasPrefix(arg, "--")) {
+			a.addHazard("git_config_override")
+			a.escalate(RiskUnknownEscalated, "git configuration override can run arbitrary commands")
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			break // reached the subcommand
+		}
 	}
 	if hasShortOrLongFlag(args, 0, "--output") {
 		a.escalate(RiskMutating, "git writes output to a file")
@@ -906,4 +941,75 @@ func (a *analyzer) protectedByPolicy(target string) bool {
 		}
 	}
 	return false
+}
+
+// execEnv names environment variables that decide which code runs: library
+// injection, PATH hijacking, shell start-up files, and tool hooks such as
+// pagers, editors and git's external commands.
+var execEnv = map[string]bool{
+	"PATH": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true,
+	"DYLD_INSERT_LIBRARIES": true, "DYLD_LIBRARY_PATH": true, "DYLD_FRAMEWORK_PATH": true,
+	"BASH_ENV": true, "ENV": true, "SHELLOPTS": true, "BASHOPTS": true, "PROMPT_COMMAND": true,
+	"PS4": true, "PAGER": true, "MANPAGER": true, "GIT_PAGER": true,
+	"EDITOR": true, "VISUAL": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true,
+	"GIT_SSH": true, "GIT_SSH_COMMAND": true, "GIT_EXTERNAL_DIFF": true, "GIT_EXEC_PATH": true,
+	"GIT_ASKPASS": true, "SSH_ASKPASS": true, "GIT_PROXY_COMMAND": true, "LESSOPEN": true,
+	"LESSCLOSE": true, "PERL5OPT": true, "PERL5LIB": true, "PYTHONSTARTUP": true,
+	"PYTHONPATH": true, "NODE_OPTIONS": true, "RUBYOPT": true, "BROWSER": true,
+}
+
+// checkEnvAssign escalates NAME=value (or NAME+=value) when NAME changes
+// what code runs.
+func (a *analyzer) checkEnvAssign(assign string) {
+	name, _, ok := strings.Cut(assign, "=")
+	if !ok {
+		return
+	}
+	name = strings.TrimSuffix(name, "+")
+	if execEnv[name] || strings.HasPrefix(name, "GIT_CONFIG") {
+		a.addHazard("exec_env_override")
+		a.escalate(RiskUnknownEscalated, "Environment override can change what runs: "+name)
+	}
+}
+
+// checkArgumentTraps covers arguments that turn an otherwise read-only tool
+// into code execution or a file write.
+func (a *analyzer) checkArgumentTraps(bin string, args []string) {
+	switch bin {
+	case "env", "export", "declare", "typeset", "readonly", "local":
+		for _, arg := range args {
+			if strings.Contains(arg, "=") && !strings.HasPrefix(arg, "-") {
+				a.checkEnvAssign(arg)
+			}
+		}
+	case "less", "more":
+		// +cmd runs pager commands at start-up; "!" and "|" reach a shell.
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "+") && strings.ContainsAny(arg, "!|") {
+				a.addHazard("pager_command")
+				a.escalate(RiskUnknownEscalated, "Pager start-up command can run a shell")
+			}
+		}
+	case "uniq":
+		// uniq [OPTION]... [INPUT [OUTPUT]]: the second operand is written.
+		var operands []string
+		for i := 0; i < len(args); i++ {
+			switch arg := args[i]; {
+			case arg == "-f" || arg == "-s" || arg == "-w":
+				i++ // option value
+			case strings.HasPrefix(arg, "-") && arg != "-":
+			default:
+				operands = append(operands, arg)
+			}
+		}
+		if len(operands) >= 2 {
+			out := operands[1]
+			a.addHazard("file_redirect")
+			if isSensitivePath(out) || a.protectedByPolicy(out) {
+				a.escalate(RiskDestructive, "uniq writes its output operand to a sensitive path: "+out)
+			} else {
+				a.escalate(RiskMutating, "uniq writes its output operand: "+out)
+			}
+		}
+	}
 }

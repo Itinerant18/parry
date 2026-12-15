@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 func TestPrivateScrubbedAppend(t *testing.T) {

@@ -1,0 +1,97 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.26.x"
+  MAX_BINARY_BYTES: "15728640" # 15 MiB budget (docs/Rule.md §2.2)
+
+jobs:
+  test:
+    name: test, eval, fuzz, vuln, size
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      # The read-only sandbox tests need a working bubblewrap. Ubuntu 24.04
+      # restricts unprivileged user namespaces through AppArmor by default.
+      - name: Install and probe bubblewrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent --new-session --unshare-pid -- /bin/true
+
+      - run: go mod verify
+
+      - name: Static build and size guard
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o parry ./cmd/parry
+          size=$(stat -c %s parry)
+          echo "static binary: ${size} bytes (budget ${MAX_BINARY_BYTES})"
+          test "${size}" -lt "${MAX_BINARY_BYTES}"
+          ./parry --version
+
+      - name: Race tests
+        run: go test -race -count=1 ./...
+
+      - name: Offline 25-prompt eval
+        run: go run ./eval
+
+      - name: Fuzz AST analyzer (30s)
+        run: go test -run='^$' -fuzz=FuzzAnalyze -fuzztime=30s ./internal/safety
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+
+  cross-build:
+    name: build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build static binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go build -trimpath -ldflags="-s -w" -o "parry-${GOOS}-${GOARCH}" ./cmd/parry
+          size=$(stat -c %s "parry-${GOOS}-${GOARCH}")
+          echo "parry-${GOOS}-${GOARCH}: ${size} bytes"
+          test "${size}" -lt "${MAX_BINARY_BYTES}"

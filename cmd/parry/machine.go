@@ -9,9 +9,9 @@ import (
 	"os/signal"
 	"strings"
 
-	"github.com/user/parry/internal/exec"
-	"github.com/user/parry/internal/redact"
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/exec"
+	"github.com/Itinerant18/parry/internal/redact"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 // Machine-mode exit codes. They avoid the shell's 124/126/127/130.

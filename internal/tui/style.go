@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Itinerant18/parry/internal/safety"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/user/parry/internal/safety"
 )
 
 // KNOWN COST: bubbletea v1's own init() calls lipgloss.HasDarkBackground,

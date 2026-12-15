@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/user/parry/internal/redact"
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/redact"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 // Entry represents a single redacted session event persisted to ~/.parry/audit.jsonl.

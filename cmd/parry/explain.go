@@ -11,8 +11,8 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/user/parry/internal/safety"
-	"github.com/user/parry/internal/tui"
+	"github.com/Itinerant18/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/tui"
 )
 
 // subcommandTools take a verb as their first non-flag argument.

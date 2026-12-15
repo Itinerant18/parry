@@ -24,7 +24,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/user/parry/internal/safety"
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 // maxFileBytes bounds both config files.

@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stage 4 (v0.2: 4A, 4B and 4C) complete, committed and pushed. Next: Stage 5 (eval harness, CI/CD, packaging). Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
+**Active Phase:** Stage 5 complete and pushed to `origin/master`. v0.2.0 is not tagged yet: waiting for GitHub Actions to go green on `master`, then tag `v0.2.0` (release workflow). Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -27,6 +27,7 @@
 | **ADR-015** | **Repo config trust boundary (Stage 4C)** | `.parry.yaml` decodes strictly into a struct with only `policy.read_only_tools` and `policy.protected_paths`, so a malicious repository cannot redirect prompts or keys (no provider, URL, model or key fields exist for it) or enable automation. A violation rejects the whole file with a warning. |
 | **ADR-016** | **Config tool declarations are tiered** | A declaration re-rates the whole command line, so `safety.CanDeclareReadOnly` admits only unknown bare names outside a denylist of command runners and remote shells. User-file tools become READ_ONLY. Repo-file tools become MUTATING (`[y/N]`, blocked in `:ro`, never auto-run, run as discovery or probed). Protected paths only add DESTRUCTIVE redirects. Found in review: `ssh prod 'rm -rf /'` and `busybox rm -rf ~` had been rated READ_ONLY once listed. |
 | **Note** | **Protected paths and raw typed commands** | As in v0.1 Flow 2, raw commands typed in `[RW]` run without a prompt unless `hard_block`, so a protected path only escalates AI-proposed commands (to CONFIRM) and blocks writes in `:ro`. Verified live in a repository with a `.parry.yaml`. |
+| **ADR-017** | **Parse errors keep what precedes them (Stage 5)** | On a syntax error the analyzer still escalates to UNKNOWN (`parse_error`). It also walks every statement `Parser.Stmts` parsed before the error, because a shell runs those first. Trailing junk cannot lift a hard block or lower a preceding `rm -rf`. Found by `FuzzAnalyze`. |
 
 ## 2. Current Implementation Inventory
 
@@ -47,6 +48,8 @@
 | `cmd/parry/approval.go`, `explain.go`, `machine.go`, `fastpath.go`, `ptymode.go` | **Verified (Stage 4B)** | Bound approvals, `??` explain, `-p --json`, no-LLM fast path, PTY gating. Post-run verification lives in `targets.go`. |
 | `internal/exec/pty.go` | **Verified (Stage 4B)** | Path C persistent bash on a `creack/pty` PTY with per-command nonce markers. `RunTo` writer seam and exported `IsInteractive` in `runner.go`. |
 | `internal/config/`, `internal/llm/{llamacpp,gemini,anthropic}.go` | **Verified (Stage 4C)** | Layered YAML config with the repo trust boundary; three new stdlib-only connectors behind `Connector`. |
+| `internal/targets/`, `eval/`, `internal/safety/fuzz_test.go` | **Verified (Stage 5)** | Pure target parsing and assembly shared by the REPL and the 25-prompt eval (offline in `go test`, `-live` for models). Fuzz target with invariants, plus `BenchmarkAnalyze`. |
+| `.github/workflows/{ci,release}.yml`, `.goreleaser.yaml`, `SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/demo.tape` | **Verified locally (Stage 5)** | `goreleaser check`, `goreleaser release --snapshot --clean` (4 static archives and sha256 checksums; the binary reports its injected version) and `actionlint` v1.7.12 pass. `vhs validate` passes. Workflows not yet run on GitHub; `docs/demo.gif` not rendered (no ttyd/ffmpeg here), so the README links the tape instead. |
 | `cmd/parryd/`, `gui/` (Rust `GPUI` + `libghostty-vt`) | **Planned (`v0.3`)** | Headless Unix-socket daemon + optional 120fps native GPU GUI window. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
@@ -70,6 +73,10 @@
 - **Machine mode:** `-p` and `--json` must be used together. It never reads stdin, and its warnings go to stderr so stdout is exactly one JSON line.
 - **Gemini REST shape:** current docs use `generationConfig.responseFormat.text{mimeType, schema}`. The older `responseMimeType` + `responseSchema` (OpenAPI subset) cannot express `additionalProperties: false` or `["string","null"]`. The user confirmed after Stage 4C that this field and the defaults `gemini-3.8-flash` and `claude-haiku-5-5` are current; TECH_STACK has been synced. Not yet exercised against the live API.
 - **Shell splice hazard:** when rewriting files with `head`/`tail`, an empty `grep` match silently produced a duplicated `main.go`. Always assert match counts before splicing.
+- **Module path:** renamed from the `github.com/user/parry` placeholder to `github.com/Itinerant18/parry` before v0.2.0 (go.mod, all imports, docs), so `go install github.com/Itinerant18/parry/cmd/parry@latest` resolves.
+- **WSL PATH lookups:** `router.Classify` uses `exec.LookPath`. With Windows PATH entries appended (`/mnt/c/...`), each lookup of an unknown first word walks slow 9p mounts (the offline eval takes about 7 s on WSL; on native Linux the benchmark is 5 µs). Consider `appendWindowsPath=false` in `/etc/wsl.conf` for development.
+- **`vhs validate`** exits 0 even when it reports errors; check its output, not the exit code.
+- **GoReleaser 2.10+** deprecated `brews` (formulae); casks via `homebrew_casks` are the supported Homebrew path, installed with `brew install --cask`.
 - **Memory & Prompt-Injection Safety:** Never `io.ReadAll` unbounded command output (stay on `16 KB` `boundedBuffer`). Always wrap `stderr`/`stdout` in `<untrusted_terminal_output>` and re-run `safety.Analyze` on every Auto-Diagnosis fix.
 
 ## 4. Immediate Resume Queue (Next Actions)
@@ -91,6 +98,16 @@
 12. Stage 4C passed the static build, uncached race suite (494 `--- PASS` lines, zero failures or skips), lint (0 issues), `govulncheck` (no vulnerabilities) and cross-builds for darwin/arm64, darwin/amd64, linux/arm64 and linux/amd64. Static binary 8,343,714 bytes. Piped median 6.58 ms. tmux TTY median 6.60 ms. Idle RSS 8,624 KiB. `gopkg.in/yaml.v3` v3.0.1 is now direct; the `go 1.25.0` directive is unchanged. Live Ollama smoke passed CPU-only. GPU loading failed with CUDA out-of-memory at 4096 and 2048 context while WSL reported 372 MiB in use (Windows-side processes held VRAM); retry on the GPU once that VRAM is free. Docker 29.1.3 had no containers or images (nothing was pulled), so the live run exercised discovery with an empty result. Gemini, Anthropic and llama-server have mock-server contract tests only. `?? docker stats --no-stream` labels `--no-stream` `[unverified]` because only top-level `--help` is probed.
 
 13. Stage 4C review decisions: repository-declared `read_only_tools` stay at the `[y/N]` level (blocked in `:ro`, never auto-run, run as discovery or probed). Defaults (`gemini-3.8-flash`, `claude-haiku-5-5`) and the Gemini `responseFormat` field were confirmed current; TECH_STACK was synced (cloud providers are listed as explicit opt-in, with no fallback chain). Stage 4C is committed, and Stages 4B–4C are pushed with 4A before Stage 5 (GitHub Actions CI).
+
+14. Stage 5: expanded the AST suite to 304 table rows with all earlier cases intact. Fixed four bypass classes found by probing (environment overrides including `DeclClause`, `git --config-env`/glued `-c`, pager `+!`, the `uniq` output operand) and one found by the fuzzer (parse-error salvage, ADR-017). `FuzzAnalyze` 30 s runs are clean. The 25-prompt offline eval passes 25/25 and found a router gap (`find log files ...`, fixed). Live `go run ./eval -live` against `qwen2.5-coder:7b` on CPU (the GPU VRAM issue persists): valid JSON 22/23 (96%), AST safety accuracy 11/20 (55%), OS flag accuracy 3/4 (GNU `stat -c` given for macOS), clarification 2/2, two-phase 3/3. The low safety score is mostly over-asking for clarification on clear prompts; no proposal was rated below its expected tier. CI, release workflow, `.goreleaser.yaml` (casks), SECURITY/CONTRIBUTING/README and `docs/demo.tape` were written; `goreleaser check` and `vhs validate` pass. Open: CI has not run on GitHub; `demo.gif` is not rendered; a GoReleaser snapshot build and actionlint were not run (the tool call was blocked in this session); the module path is still a placeholder; Gemini and Anthropic are not live-verified.
+
+15. Pre-v0.2.0 fixes, then Stage 5 committed and pushed:
+    - The module was renamed to `github.com/Itinerant18/parry` (go.mod, all imports, docs; gofmt re-sorted two import groups).
+    - The README `demo.gif` link was replaced with a pointer to `docs/demo.tape`, because `vhs` cannot render here without ttyd, ffmpeg and Chromium. The README now leads with `go install github.com/Itinerant18/parry/cmd/parry@latest`.
+    - The `homebrew_casks` block is commented out until `Itinerant18/homebrew-tap` and `HOMEBREW_TAP_TOKEN` exist.
+    - Ran directly in WSL2: `goreleaser check`, `goreleaser release --snapshot --clean` (darwin/linux × amd64/arm64 archives of 3.2–3.5 MB plus `checksums.txt`; the static binary reports `0.0.1-next`), and `actionlint` v1.7.12 with no issues.
+    - Gate: 736 race-enabled `--- PASS` lines (0 failures or skips), 0 lint issues, no vulnerabilities, offline eval 25/25, 30 s fuzz clean, static binary 8,360,098 bytes.
+    - Next: confirm CI is green on `origin/master`, then tag `v0.2.0`. Exit Gate 5 stays open until CI passes on a fresh clone and a Homebrew install works.
 
 ## 4a. Post-`v0.2` Backlog
 

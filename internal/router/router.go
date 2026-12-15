@@ -62,7 +62,7 @@ func Classify(raw string) Decision {
 	first := fields[0]
 
 	// Handle natural-language "find all ..." vs POSIX "find . -name ..."
-	if first == "find" && len(fields) >= 2 && isNaturalFindArg(fields[1]) {
+	if first == "find" && len(fields) >= 2 && (isNaturalFindArg(fields[1]) || looksLikeSentence(trimmed, fields)) {
 		return Decision{Kind: RouteAI, Payload: trimmed}
 	}
 
@@ -93,4 +93,20 @@ func isNaturalFindArg(second string) bool {
 	default:
 		return false
 	}
+}
+
+// looksLikeSentence catches English requests that start with "find" but not
+// with a known determiner ("find log files older than 30 days ..."). A real
+// find invocation almost always carries an expression flag (-name, -type,
+// -mtime ...); a sentence has none, and no shell metacharacters either.
+func looksLikeSentence(line string, fields []string) bool {
+	if len(fields) < 4 || strings.ContainsAny(line, "|;&<>$`(){}*\"'\\") {
+		return false
+	}
+	for _, f := range fields[1:] {
+		if strings.HasPrefix(f, "-") {
+			return false
+		}
+	}
+	return true
 }

@@ -1,0 +1,70 @@
+# GoReleaser v2. Local check: goreleaser check && goreleaser release --snapshot --clean
+version: 2
+
+project_name: parry
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: parry
+    main: ./cmd/parry
+    binary: parry
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: parry
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - SECURITY.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+release:
+  github:
+    owner: Itinerant18
+    name: parry
+
+# Homebrew (disabled for now): this block activates once the
+# Itinerant18/homebrew-tap repository exists and the HOMEBREW_TAP_TOKEN secret
+# is configured. Until then it stays commented out so tagging works cleanly.
+# GoReleaser v2.10+ publishes casks (the `brews` formula generator is
+# deprecated); install will be: brew install --cask Itinerant18/tap/parry
+#
+# homebrew_casks:
+#   - name: parry
+#     repository:
+#       owner: Itinerant18
+#       name: homebrew-tap
+#       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+#     directory: Casks
+#     homepage: "https://github.com/Itinerant18/parry"
+#     description: "Ultra-lightweight AI shell wrapper with a deterministic AST safety gate"
+#     license: MIT
+#     commit_author:
+#       name: parry-release-bot
+#       email: noreply@github.com
