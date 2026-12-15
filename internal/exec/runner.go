@@ -41,7 +41,15 @@ func SandboxAvailable() (string, bool) {
 	return s.Backend.Name(), s.Available
 }
 
+// Run streams child output to the terminal.
 func Run(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration) Result {
+	return RunTo(ctx, command, cwd, readOnly, timeout, os.Stdout, os.Stderr)
+}
+
+// RunTo is Run with explicit output writers; the 16 KiB capture rings fill
+// either way. Interactive programs need the real terminal, so with any other
+// writer they are refused instead of handed the TTY.
+func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer) Result {
 	if strings.TrimSpace(command) == "" {
 		return Result{NewCWD: cwd}
 	}
@@ -70,7 +78,10 @@ func Run(ctx context.Context, command, cwd string, readOnly bool, timeout time.D
 		shell = "/bin/sh"
 	}
 	policy := sandbox.Policy{ReadOnly: readOnly}
-	if isInteractive(command) {
+	if IsInteractive(command) {
+		if stdout != os.Stdout {
+			return failure(cwd, 126, errors.New("interactive command needs a terminal"))
+		}
 		return runInteractiveTTY(backend.WrapCommand(shell, command, cwd, policy))
 	}
 
@@ -98,7 +109,7 @@ func Run(ctx context.Context, command, cwd string, readOnly bool, timeout time.D
 	if dirFile != nil {
 		c.ExtraFiles = []*os.File{dirFile}
 	}
-	res := runCaptured(ctx, c, os.Stdout, os.Stderr)
+	res := runCaptured(ctx, c, stdout, stderr)
 	if dirFile != nil {
 		if !res.Canceled && !res.TimedOut {
 			res.NewCWD = capturedDir(dirFile, cwd)
@@ -206,7 +217,8 @@ var interactiveBinaries = map[string]bool{
 	"tmux": true, "screen": true,
 }
 
-func isInteractive(cmd string) bool {
+// IsInteractive reports whether cmd needs direct TTY control (Path B).
+func IsInteractive(cmd string) bool {
 	fields := strings.Fields(cmd)
 	if len(fields) == 0 {
 		return false

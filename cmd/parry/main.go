@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	osexec "os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -32,10 +34,25 @@ type session struct {
 	model              string
 	sandboxName        string
 	hasSandbox         bool
-	run                func(context.Context, string, string, bool, time.Duration) exec.Result
-	auditLogger        *audit.Logger
-	history            []llm.HistorySnapshot
-	lastRollback       string
+	// run streams and capture discards child output; both are reached only
+	// through execute, which consumes a single-use approval.
+	run, capture func(context.Context, string, string, bool, time.Duration) exec.Result
+	auditLogger  *audit.Logger
+	history      []llm.HistorySnapshot
+	lastRollback string
+	now          func() time.Time // approval expiry clock; nil means time.Now
+
+	// autoRead auto-runs READ_ONLY AI commands inside the kernel sandbox.
+	// It is only ever true while hasSandbox is true (ADR-006).
+	autoRead bool
+	// ptyMode routes raw [RW] shell commands to a persistent PTY shell.
+	ptyMode  bool
+	pty      func(context.Context, string, string, time.Duration) exec.Result
+	ptyShell *exec.PTYShell
+	// help returns `<binary> --help` text for explain grounding.
+	help map[string]string
+	// lookPath resolves binaries for explain and the no-LLM fast path.
+	lookPath func(string) (string, error)
 
 	// Input. On a terminal each prompt is a short-lived Bubble Tea program
 	// that releases raw mode before anything runs, so Path A/B children and
@@ -54,10 +71,18 @@ func main() {
 	model := flag.String("model", "", "Model name (PARRY_MODEL)")
 	apiBase := flag.String("api-base", "", "Ollama server or OpenAI-compatible API base (PARRY_API_BASE)")
 	timeoutSec := flag.Int("timeout", 30, "Timeout in seconds for AI-generated commands")
+	autoRead := flag.Bool("auto-read", false, "Auto-run READ_ONLY AI commands inside the OS kernel sandbox (disabled without one)")
+	prompt := flag.String("p", "", "Non-interactive machine mode: plan this prompt (requires --json)")
+	jsonOut := flag.Bool("json", false, "Print one JSON result object for -p")
+	usePTY := flag.Bool("pty", false, "Run raw [RW] shell commands in a persistent PTY shell (env, aliases and cwd persist)")
 	flag.Parse()
 	if *timeoutSec <= 0 {
 		fmt.Fprintln(os.Stderr, "--timeout must be positive")
 		os.Exit(2)
+	}
+	if (*prompt != "") != *jsonOut {
+		fmt.Fprintln(os.Stderr, "-p and --json must be used together")
+		os.Exit(exitUsage)
 	}
 	cfg := llm.Config{Provider: *provider, BaseURL: *apiBase, Model: *model}.WithDefaults()
 	client, err := llm.NewConnector(cfg)
@@ -79,11 +104,25 @@ func main() {
 	name, available := exec.SandboxAvailable()
 	s := &session{
 		cwd: cwd, readOnly: *readOnly, timeout: time.Duration(*timeoutSec) * time.Second,
-		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available, run: exec.Run,
-		auditLogger: logger, scanner: bufio.NewScanner(os.Stdin), tty: tui.Interactive(),
+		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available,
+		run: exec.Run, capture: capture, auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
 	}
+	if *autoRead {
+		s.setAutoRead(true)
+	}
+	switch {
+	case *prompt != "":
+		os.Exit(s.machine(*prompt, os.Stdout))
+	case flag.Arg(0) == "explain":
+		s.explain(strings.Join(flag.Args()[1:], " "))
+		return
+	}
+	s.scanner, s.tty = bufio.NewScanner(os.Stdin), tui.Interactive()
 	if s.tty {
 		s.pick = tui.Pick
+	}
+	if *usePTY {
+		s.setPTY(true)
 	}
 	// Keep the wrapper alive while the terminal clears an idle input line.
 	// Child execution and provider calls register their own interrupt handlers.
@@ -97,6 +136,7 @@ func main() {
 	}()
 	s.printBanner()
 	s.loop()
+	s.setPTY(false) // hang up the persistent shell, if any
 }
 
 func (s *session) printBanner() {
@@ -104,8 +144,26 @@ func (s *session) printBanner() {
 	if s.hasSandbox {
 		guard = "AST + " + s.sandboxName
 	}
+	if s.autoRead {
+		guard += " · " + tui.Warn("auto-read ON (READ_ONLY AI commands run unprompted; network stays reachable)")
+	}
+	if s.ptyMode {
+		guard += " · " + tui.Warn("PTY shell (raw [RW] commands share env/aliases; AST checks the text, not alias expansions)")
+	}
 	fmt.Printf("%s — %s · %s · %s\n", tui.Bold(tui.Accent("parry")), s.client.Name(), s.model, guard)
-	fmt.Println(tui.Dim("Type shell commands or plain English. ? AI, ! shell, :plan suggestions, :ro/:rw mode, Ctrl+R history, :help"))
+	fmt.Println(tui.Dim("Type shell commands or plain English. ? AI, ?? explain, ! shell, :plan, :ro/:rw, :autoread, Ctrl+R history, :help"))
+}
+
+// setAutoRead enforces ADR-006: auto-read exists only on top of a working
+// kernel sandbox. Warnings go to stderr so machine mode stdout stays JSON.
+func (s *session) setAutoRead(on bool) bool {
+	if on && !s.hasSandbox {
+		fmt.Fprintln(os.Stderr, tui.Warn("[AST-ONLY] --auto-read disabled because the OS kernel sandbox is unavailable. Read-only commands still ask [Y/n]."))
+		s.autoRead = false
+		return false
+	}
+	s.autoRead = on
+	return true
 }
 
 // readLine is the single input path. idle marks the main prompt, where
@@ -153,6 +211,8 @@ func (s *session) loop() {
 			s.handleShellCommand(line, decision.Payload, "shell", "")
 		case router.RouteAI:
 			s.handleAIIntent(line, decision.Payload)
+		case router.RouteExplain:
+			s.explain(decision.Payload)
 		}
 	}
 }
@@ -161,6 +221,9 @@ func (s *session) prompt() string {
 	mode := "RW"
 	if s.readOnly {
 		mode = "RO"
+	}
+	if s.autoRead {
+		mode += "·AUTO"
 	}
 	if s.planOnly {
 		mode = "PLAN"
@@ -187,6 +250,15 @@ func (s *session) handleBuiltin(cmd string) {
 	case ":rw", ":readwrite":
 		s.readOnly, s.planOnly = false, false
 		fmt.Println(tui.OK("Switched to STANDARD mode. Raw shell commands run directly."))
+	case ":autoread":
+		if s.autoRead {
+			s.setAutoRead(false)
+			fmt.Println("Auto-read OFF. Read-only AI commands ask [Y/n].")
+		} else if s.setAutoRead(true) {
+			fmt.Printf("%s READ_ONLY AI commands now run unprompted inside %s. Network access stays available. Mutating commands still ask.\n", tui.Warn("Auto-read ON."), s.sandboxName)
+		}
+	case ":pty":
+		s.togglePTY()
 	case ":undo", ":rollback":
 		if s.lastRollback == "" {
 			fmt.Println("No rollback hint recorded in this session yet.")
@@ -204,11 +276,14 @@ func (s *session) handleBuiltin(cmd string) {
 		fmt.Println("Builtins:")
 		fmt.Println("  :plan         Suggest and analyze without running commands")
 		fmt.Println("  :ro / :rw     Toggle strict Read-Only mode (AST + OS sandbox)")
+		fmt.Println("  :autoread     Toggle sandboxed auto-run of READ_ONLY AI commands")
+		fmt.Println("  :pty          Toggle the persistent PTY shell for raw [RW] commands")
 		fmt.Println("  :undo         Review & run last recorded rollback hint")
 		fmt.Println("  :audit        Show local JSONL audit log path")
 		fmt.Println("  :quit         Exit parry")
 		fmt.Println("Prefixes:")
 		fmt.Println("  ? <prompt>    Force natural language AI translation")
+		fmt.Println("  ?? <command>  Explain a command without running it (grounded in local --help)")
 		fmt.Println("  ! <command>   Force raw shell execution (still checked in :ro mode)")
 		fmt.Println("Keys:")
 		fmt.Println("  Ctrl+R        Fuzzy search approved command history")
@@ -240,8 +315,9 @@ func (s *session) waitFor(label string, fn func(context.Context) error) error {
 }
 
 // authorize is the one approval path for commands, rollbacks and fixes.
-// The model's risk hint never influences a verdict or a prompt.
-func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerdict, bool) {
+// The model's risk hint never influences a verdict or a prompt. It returns a
+// single-use approval bound to cmd, or nil.
+func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerdict, *approval) {
 	v := safety.Analyze(cmd, s.readOnly)
 	blocked := v.BlockedInReadOnlyMode || v.ApprovalPolicy == safety.PolicyHardBlock
 	if route != "shell" || blocked || s.planOnly {
@@ -252,35 +328,50 @@ func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerd
 		fmt.Printf("└ %s Nothing executed.\n", tui.Alert("[BLOCKED]"))
 	case s.planOnly:
 		fmt.Println("└ [PLAN] Nothing executed.")
-	case route == "shell" || s.promptApproval(v, cmd):
-		return v, true
+	case route == "shell":
+		return v, s.grant(route, cmd, false, v)
+	// ADR-006: only planner commands, only READ_ONLY, only with a working
+	// kernel sandbox, and the run itself is sandboxed even in [RW]. Fixes
+	// and rollbacks always ask (Rule 1.6). The switch is this gate, not the
+	// verdict policy: Analyze labels every READ_ONLY command auto_allow.
+	case route == "ai" && s.autoRead && s.hasSandbox && autoReadOK(v):
+		fmt.Printf("└ %s read-only, running in %s\n", tui.OK("[AUTO]"), s.sandboxName)
+		return v, s.grant(route, cmd, true, v)
+	case s.promptApproval(v, cmd):
+		return v, s.grant(route, cmd, false, v)
 	default:
 		fmt.Println("Canceled.")
 	}
 	s.logAudit(raw, route, cmd, v, false, -1, rollback)
-	return v, false
+	return v, nil
 }
 
-func (s *session) handleShellCommand(raw, cmd, route, rollback string) {
+// handleShellCommand authorizes and runs cmd, then diagnoses AI failures.
+// It reports whether the last executed command exited 0.
+func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 	if strings.TrimSpace(cmd) == "" {
-		return
+		return false
 	}
 	if s.planOnly && route == "shell" {
 		fmt.Println("Proposed command:", cmd)
 	}
 	for attempts := 0; ; attempts++ {
-		v, approved := s.authorize(raw, cmd, route, rollback)
-		if !approved {
-			return
+		v, a := s.authorize(raw, cmd, route, rollback)
+		if a == nil {
+			return false
 		}
 		timeout := s.timeout
 		if route == "shell" {
 			timeout = 0
 		}
-		res := s.run(context.Background(), cmd, s.cwd, s.readOnly, timeout)
+		res, err := s.execute(a, cmd, timeout, false)
+		if err != nil {
+			s.refuse(raw, route, cmd, v, err)
+			return false
+		}
 		s.cwd = res.NewCWD
 		s.recordHistory(cmd, res.ExitCode)
-		s.logAudit(raw, route, cmd, v, true, res.ExitCode, rollback)
+		s.logRun(raw, route, cmd, v, a, res.ExitCode, rollback)
 		if res.TimedOut {
 			fmt.Printf("Command timed out after %s.\n", timeout)
 		}
@@ -292,44 +383,49 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) {
 				s.lastRollback = rollback
 				fmt.Println(tui.Dim("Rollback hint saved (:undo): " + redact.Scrub(rollback)))
 			}
-			return
+			return true
 		}
 		if (route != "ai" && route != "ai_fix") || res.Canceled || res.TimedOut || res.ExitCode == 130 || res.ExitCode == 124 {
-			return
+			return false
 		}
 		if attempts >= maxDiagRetries {
 			fmt.Printf("Auto-diagnosis limit (%d) reached.\n", maxDiagRetries)
-			return
+			return false
 		}
-		fix := s.diagnose(cmd, res)
+		fix := s.diagnose(cmd, res, s.readOnly || a.sandboxed)
 		if fix == "" {
-			return
+			return false
 		}
 		if fix == strings.TrimSpace(cmd) {
 			verdict := safety.Analyze(fix, s.readOnly)
 			s.printVerdict(verdict)
 			s.logAudit(raw, "ai_fix", fix, verdict, false, -1, "")
 			fmt.Println("Fix skipped. The suggested command already failed.")
-			return
+			return false
 		}
 		// A new command must receive its own verdict and explicit approval.
 		cmd, route, rollback = fix, "ai_fix", ""
 	}
 }
 
-func (s *session) diagnose(cmd string, res exec.Result) string {
+func (s *session) diagnose(cmd string, res exec.Result, sandboxed bool) string {
 	fmt.Printf("Command exited with code %d.\n", res.ExitCode)
-	var d llm.ErrorDiagnosis
-	err := s.waitFor("Diagnosing with "+s.model+"...", func(ctx context.Context) error {
-		var err error
-		d, err = s.client.DiagnoseError(ctx, llm.DiagnosisRequest{
-			FailedCommand: redact.Scrub(cmd), ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env(),
+	// Obvious failures are answered locally, without a model call.
+	d, ok := fastDiagnosis(cmd, res, sandboxed, runtime.GOOS, s.lookPath)
+	if ok {
+		fmt.Println(tui.Dim("Diagnosed locally (no LLM)."))
+	} else {
+		err := s.waitFor("Diagnosing with "+s.model+"...", func(ctx context.Context) error {
+			var err error
+			d, err = s.client.DiagnoseError(ctx, llm.DiagnosisRequest{
+				FailedCommand: redact.Scrub(cmd), ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env(),
+			})
+			return err
 		})
-		return err
-	})
-	if err != nil {
-		fmt.Println("Diagnosis failed:", err)
-		return ""
+		if err != nil {
+			fmt.Println("Diagnosis failed:", err)
+			return ""
+		}
 	}
 	// Model text is untrusted: strip control sequences before display.
 	lines := []string{
@@ -373,8 +469,13 @@ func (s *session) preview(raw string, discovery *string) (string, bool) {
 	case !s.hasSandbox:
 		fmt.Println("[AST-ONLY] Blocked. Discovery requires an OS sandbox.")
 	default:
-		res := s.run(context.Background(), cmd, s.cwd, true, s.timeout)
-		s.logAudit(raw, "ai_discovery", cmd, v, true, res.ExitCode, "")
+		a := s.grant("ai_discovery", cmd, true, v)
+		res, err := s.execute(a, cmd, s.timeout, false)
+		if err != nil {
+			s.refuse(raw, "ai_discovery", cmd, v, err)
+			return "", false
+		}
+		s.logRun(raw, "ai_discovery", cmd, v, a, res.ExitCode, "")
 		if res.ExitCode != 0 || res.TimedOut || res.Canceled {
 			fmt.Println("Discovery failed. No changes made.")
 			return "", false
@@ -465,6 +566,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 		s.logAudit(raw, "ai", cmd, initial, false, -1, "")
 		return
 	}
+	var verifyIDs []string // set once a two-phase target set is assembled
 	if plan.IsTwoPhase {
 		rows, ok := s.preview(raw, plan.DiscoveryCommand)
 		if !ok {
@@ -476,6 +578,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 		}
 		if dockerTemplate && !s.planOnly {
 			ids, err := s.chooseTargets(intent, rows)
+			verifyIDs = ids
 			var stop, start string
 			if err == nil {
 				stop, err = assemble(stopTemplate, ids)
@@ -524,7 +627,9 @@ func (s *session) handleAIIntent(raw, intent string) {
 		lines = append(lines, tui.Dim("Dry-run:  "+tui.Sanitize(*plan.DryRunCommand)))
 	}
 	fmt.Print(tui.Card(safety.Analyze(cmd, s.readOnly).RiskTier, lines...))
-	s.handleShellCommand(raw, cmd, "ai", rollback)
+	if s.handleShellCommand(raw, cmd, "ai", rollback) && len(verifyIDs) > 0 {
+		s.verify(raw, strings.TrimSpace(*plan.DiscoveryCommand), verifyIDs)
+	}
 }
 
 // shown renders a command for display. One carrying control or format
@@ -593,18 +698,24 @@ func (s *session) recordHistory(cmd string, exitCode int) {
 }
 
 func (s *session) logAudit(rawInput, route, cmd string, verdict safety.SafetyVerdict, approved bool, exitCode int, rollback string) {
+	s.logEntry(audit.Entry{UserInput: rawInput, Route: route, Command: cmd, Verdict: verdict, Approved: approved, ExitCode: exitCode, RollbackHint: rollback})
+}
+
+// logRun records an executed command with the approval that authorized it.
+func (s *session) logRun(rawInput, route, cmd string, verdict safety.SafetyVerdict, a *approval, exitCode int, rollback string) {
+	s.logEntry(audit.Entry{UserInput: rawInput, Route: route, Command: cmd, Verdict: verdict, Approved: true, ExitCode: exitCode, RollbackHint: rollback, ApprovalID: a.id})
+}
+
+func (s *session) logEntry(e audit.Entry) {
 	if s.auditLogger == nil {
 		return
 	}
-	if err := s.auditLogger.Log(audit.Entry{
-		UserInput:    rawInput,
-		Route:        route,
-		Command:      cmd,
-		Verdict:      verdict,
-		Approved:     approved,
-		ExitCode:     exitCode,
-		RollbackHint: rollback,
-	}); err != nil {
+	if err := s.auditLogger.Log(e); err != nil {
 		fmt.Fprintln(os.Stderr, "Unable to append audit entry:", err)
 	}
+}
+
+// capture runs a command with output discarded (bounded tails still kept).
+func capture(ctx context.Context, cmd, cwd string, readOnly bool, timeout time.Duration) exec.Result {
+	return exec.RunTo(ctx, cmd, cwd, readOnly, timeout, io.Discard, io.Discard)
 }

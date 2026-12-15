@@ -266,6 +266,11 @@ func (m lineModel) render(cursor bool) string {
 // Ctrl+C clears the line, Ctrl+D on an empty line returns io.EOF and Ctrl+R
 // searches history. Otherwise Ctrl+C returns ErrCanceled.
 func ReadLine(prompt string, idle bool, history func() []string) (string, error) {
+	if !idle {
+		// Answers must be typed after the question is visible. The idle
+		// prompt keeps typeahead: that is the user starting the next command.
+		drainInput()
+	}
 	res, err := tea.NewProgram(newLine(prompt, idle, history)).Run()
 	if err != nil {
 		return "", err

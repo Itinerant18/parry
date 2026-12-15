@@ -143,12 +143,12 @@ func TestLargeStreams(t *testing.T) {
 
 func TestInteractiveDetection(t *testing.T) {
 	for _, s := range []string{"vim", "nvim foo", "/bin/vi", "nano", "less", "man ls", "htop", "top", "ssh host", "tmux", "docker exec -it c sh", "kubectl exec -ti p -- sh", "docker exec -i -t c sh", "kubectl exec --stdin --tty p"} {
-		if !isInteractive(s) {
+		if !IsInteractive(s) {
 			t.Errorf("missing TTY: %s", s)
 		}
 	}
 	for _, s := range []string{"", "echo vim", "docker ps", "docker exec -i c cat", "kubectl exec pod -- echo -it", "docker logs --timestamps c"} {
-		if isInteractive(s) {
+		if IsInteractive(s) {
 			t.Errorf("unexpected TTY: %s", s)
 		}
 	}

@@ -89,6 +89,10 @@ func (f *fixture) entries(t *testing.T) []audit.Entry {
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			t.Fatal(err)
 		}
+		// Pre-execution intent records are covered by TestFailClosedAudit.
+		if strings.HasSuffix(e.Route, ":intent") {
+			continue
+		}
 		records = append(records, e)
 	}
 	return records

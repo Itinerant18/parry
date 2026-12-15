@@ -57,13 +57,14 @@ func Badge(t safety.RiskTier) string {
 	return lipgloss.NewStyle().Foreground(tierColor(t)).Bold(true).Render("[" + string(t) + "]")
 }
 
-// ModePill renders the prompt mode tag: RW, RO or PLAN.
+// ModePill renders the prompt mode tag: RW, RO or PLAN, with an optional
+// "·AUTO" suffix when sandbox-gated auto-read is active.
 func ModePill(mode string) string {
 	c := lipgloss.TerminalColor(riskRO)
-	switch mode {
-	case "RO":
+	switch {
+	case strings.HasPrefix(mode, "RO"):
 		c = modeRO
-	case "PLAN":
+	case mode == "PLAN":
 		c = accent
 	}
 	return lipgloss.NewStyle().Foreground(c).Render("[" + mode + "]")
@@ -126,3 +127,6 @@ func isTerminal(f *os.File) bool {
 	null, err := os.Stat(os.DevNull)
 	return err != nil || !os.SameFile(st, null)
 }
+
+// DrainInput discards unread terminal input (see drainInput).
+func DrainInput() { drainInput() }

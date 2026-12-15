@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stage 4A (v0.2 TUI & two-phase picker) complete on WSL2 Ubuntu. Stopped before Stage 4B pending review. Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
+**Active Phase:** Stages 4A and 4B committed. Stage 4C (connectors and layered config) in progress. Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -21,6 +21,9 @@
 | **ADR-009** | **Short-lived inline Bubble Tea programs (Stage 4A)** | One program per prompt, approval, spinner or picker. Each releases raw mode before anything runs, so the v0.1 runner keeps process-group teardown, SIGINT and direct TTY handoff unchanged. `tea.ExecProcess` would only matter with a long-lived program, which would push Path A output through the renderer and turn Ctrl+C into a key event. |
 | **ADR-010** | **No `bubbles/textinput`; own rune-buffer line editor** | `textinput` imports `atotto/clipboard`, whose package init probes PATH for clipboard tools. That took 576 ms per launch on WSL (Windows PATH entries on 9p). Clipboard yank is deferred. |
 | **ADR-011** | **Skip `tea.ExecProcess` (approved after Stage 4A)** | Follows from ADR-009: children always own a released TTY. Verified with Vim. |
+| **ADR-012** | **Single-use bound approvals (Stage 4B)** | `cmd/parry/approval.go` `execute` is the only path to a child process. It consumes an approval bound to the command, cwd, session mode and sandbox flag, re-runs `safety.Analyze` at launch (the tier must match and must not be `hard_block`), and enforces a 60 s TTL. It stays out of `internal/safety`, which must remain pure (no clock or nonce). |
+| **ADR-013** | **Model-free `??` explain, grounded in sandboxed `--help`** | No hallucinated flag meanings. A probe runs only when `Analyze("<bin> --help", ro)` is READ_ONLY, so `rm`, `kill`, `mkdir`, `python3`, `tar` and unknown binaries are never probed (their flags stay `[unverified]`). No rule exemption was needed. |
+| **ADR-014** | **PTY scope: raw `[RW]` user commands only** | Aliases and functions in a persistent shell change what a name means while the AST sees only text. Every automatic, AI or sandboxed run stays on fresh Path A subprocesses. Opt-in, started lazily, and the trade-off is shown in the banner and on toggle. |
 
 ## 2. Current Implementation Inventory
 
@@ -38,7 +41,9 @@
 | `cmd/parry/` | **Verified** | `:plan` prevents execution until `:ro` or `:rw`. Discovery requires both READ_ONLY and a working kernel sandbox. Rollbacks and up to two suggested fixes each require fresh AST review and approval. |
 | `internal/tui/` | **Verified (Stage 4A)** | Left-bar cards and badges, line editor with `Ctrl+R` fuzzy search, checkbox picker, spinner. Renders and returns raw selections only. Quoting and assembly live in `cmd/parry/targets.go`. |
 | `cmd/parry/targets.go` | **Verified (Stage 4A)** | Replaces `docker.go`. Validated Docker rows, placeholder-position check, option-like and control-character target rejection, `syntax.Quote`, then `safety.Analyze` via the normal approval gate. |
-| `internal/exec/pty.go`, `internal/config/` | **Planned (`v0.2`)** | `--auto-read` CLI and toggle, `creack/pty`, `.parry.yaml`. |
+| `cmd/parry/approval.go`, `explain.go`, `machine.go`, `fastpath.go`, `ptymode.go` | **Verified (Stage 4B)** | Bound approvals, `??` explain, `-p --json`, no-LLM fast path, PTY gating. Post-run verification lives in `targets.go`. |
+| `internal/exec/pty.go` | **Verified (Stage 4B)** | Path C persistent bash on a `creack/pty` PTY with per-command nonce markers. `RunTo` writer seam and exported `IsInteractive` in `runner.go`. |
+| `internal/config/` | **Planned (`v0.2`, Stage 4C)** | `.parry.yaml` and connectors. |
 | `cmd/parryd/`, `gui/` (Rust `GPUI` + `libghostty-vt`) | **Planned (`v0.3`)** | Headless Unix-socket daemon + optional 120fps native GPU GUI window. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
@@ -55,6 +60,11 @@
 - **Cooked typeahead:** Keys typed before a prompt program enters raw mode pass through ICRNL, so Enter arrives as `\n` (`ctrl+j`). The line editor and picker treat `ctrl+j` as Enter.
 - **TTY benchmark harness:** Plain `timeout` runs its child in a background process group, and a tty read then stops on SIGTTIN, which looks like a hang. Use `timeout --foreground`. `script(1)` without a real terminal never answers the Bubble Tea query, so measure in tmux.
 - **Go directive:** Adding the Charm modules raised `go` to 1.24.2. Upgrading `golang.org/x/sys` to v0.44.0 (GO-2026-5024, Windows-only and not called) raised it to 1.25.0.
+- **Interactive bash and SIGINT:** When a job dies of SIGINT, interactive bash aborts the rest of that input line, and `^C` makes the line discipline flush queued input. The PTY therefore writes its end marker on a separate line and, after an interrupt or timeout, re-sends one with a fresh nonce, accepting either. Leftover markers are stripped before the next command.
+- **`syscall.TCFLSH`** is not exported on every architecture. `drain_linux.go` uses the asm-generic value `0x540B` (amd64/arm64 only); macOS uses `TIOCFLUSH` with `FREAD`.
+- **Router vs PTY aliases:** The router does not know aliases or functions defined in the PTY shell (`pit` routes to AI). Users type `!pit`.
+- **Explain path qualification:** Resolving `filepath.Base("./deploy.sh")` on PATH would have probed a different binary. Explain looks up the literal word; path-qualified names are never probed (regression test added).
+- **Machine mode:** `-p` and `--json` must be used together. It never reads stdin, and its warnings go to stderr so stdout is exactly one JSON line.
 - **Memory & Prompt-Injection Safety:** Never `io.ReadAll` unbounded command output (stay on `16 KB` `boundedBuffer`). Always wrap `stderr`/`stdout` in `<untrusted_terminal_output>` and re-run `safety.Analyze` on every Auto-Diagnosis fix.
 
 ## 4. Immediate Resume Queue (Next Actions)
@@ -69,9 +79,14 @@
 8. The compiled CLI also passed `git status`, the network-to-shell hard block, suggest-only mode and confirmed rollback in a temporary repository. OpenAI-compatible tests used local HTTP fixtures. Stop here pending approval for Stage 4.
 9. Stage 4A passed the static build, uncached race suite (336 `--- PASS` lines, zero failures or skips), repository-wide lint (0 issues), `govulncheck ./...` (no vulnerabilities) and cross-builds for linux/arm64, darwin/amd64 and darwin/arm64. Static linux/amd64 binary 7,930,018 bytes. On WSL ext4, 21 piped launches measured 5.93 ms median. 21 tmux TTY launches to prompt, `:quit` and exit under `TERM=xterm-256color` (Bubble Tea init query sent and answered) measured 6.79 ms first and 6.69 ms median. `--help` measured 2.68 ms median. Idle TTY RSS was 7,936 KiB. A local OpenAI-compatible stub and a `docker` shim drove spinner, sandboxed Phase 1, picker, card, `[y/N]` and `:undo` in tmux. A stray Enter during Phase 1 did not confirm the picker. Also checked: Ctrl+C line clear, Ctrl+R recall, `sleep 30 | cat` interrupt with no orphan, Vim handoff, Ctrl+D exit, sanitized hostile rows, Ctrl+C denial at `[Y/n]`, long-line wrapping, the `NO_COLOR` cursor and `</dev/null` falling back to line mode. Open: keys typed during Phase 1 can move or toggle picker rows before it draws (a live Enter is still required, and the card shows the final IDs). No live Ollama or Docker run yet. Baseline before 4A counted 304 `--- PASS` lines; Memory previously recorded 305.
 
+10. Stage 4B passed the static build, uncached race suite (378 `--- PASS` lines, zero failures or skips), lint (0 issues), `govulncheck` (no vulnerabilities) and cross-builds for darwin/arm64, darwin/amd64, linux/arm64 and linux/amd64. Static binary 8,036,514 bytes. Piped median 6.35 ms. tmux TTY `--auto-read --pty` startup median 6.69 ms. Idle RSS 8,032 KiB (8,920 KiB once the PTY shell starts). `creack/pty` v1.1.24 is now direct; the `go 1.25.0` directive is unchanged. Auto-read refuses network clients (`curl`, `dig`, `ping` and similar; READ_ONLY static GETs and DNS lookups were otherwise auto-runnable) and drains stdin after each PTY run. One mid-session gate run failed `TestConnectionAndCancellation` identically on HEAD: under WSL `networkingMode=mirrored`, closed loopback ports briefly accepted connections through a Windows-side listener. A rerun passed with no code change. Decisions for review: a no-network sandbox for auto-runs, whether AI commands may ever use the PTY, and whether `--help` probes for non-READ_ONLY binaries should get an exemption. Not yet done: live Ollama/Docker runs, fail-closed audit writes (FEATURE F), and a PTY on macOS (cross-build only).
+
+11. Stage 4B review decisions: keep the network-client fallback; AI commands never use the PTY; no `--help` probe exemptions (unsafe binaries stay `[unverified]`); live Ollama and Docker smoke tests deferred until after 4C. Before the commit, added fail-closed audit (FEATURE F, `:intent` records), scrubbing of `--json` output, and the Ollama hint for reset or dial failures (WSL mirrored networking resets closed loopback ports instead of refusing them; a deterministic RST test now covers it). Gate: 384 `--- PASS` lines, 0 lint issues, no vulnerabilities, 4/4 cross-builds, 8,036,514-byte binary.
+
 ## 4a. Post-`v0.2` Backlog
 
 - **Bubble Tea v2 migration:** Stay on the deprecated `github.com/charmbracelet` v1 modules for `v0.2` (approved after Stage 4A). After `v0.2`, move to `charm.land/bubbletea/v2`, `lipgloss/v2` and `bubbles/v2`. This removes the init-time OSC 11 + DSR terminal query. Update TECH_STACK first, then re-measure startup.
+- **Network-namespace isolation for auto-runs:** Stage 4B keeps the network-client list (auto-read falls back to `[Y/n]`; approved). An optional hardening step is running auto-read, discovery and help probes with `bwrap --unshare-net` (Linux) or an SBPL network deny (macOS), so even READ_ONLY commands cannot reach the network.
 
 ## 5. Memory Maintenance Protocol
 

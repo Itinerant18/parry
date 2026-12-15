@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -121,7 +122,12 @@ func (t transport) send(ctx context.Context, path string, payload any, out any) 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if errors.Is(err, syscall.ECONNREFUSED) && t.Provider == "ollama" {
+		// Any failure to reach the local server gets the recovery hint:
+		// refused, a dial error, or a reset before any response (WSL mirrored
+		// networking accepts closed loopback ports on the Windows side, then
+		// resets them instead of refusing).
+		var dialErr *net.OpError
+		if t.Provider == "ollama" && (errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &dialErr) && dialErr.Op == "dial")) {
 			return errors.New("local Ollama unreachable. Run 'ollama serve' or set --api-base")
 		}
 		if errors.Is(err, context.DeadlineExceeded) {

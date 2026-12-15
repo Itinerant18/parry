@@ -24,6 +24,9 @@ type Entry struct {
 	Approved     bool                 `json:"approved"`
 	ExitCode     int                  `json:"exit_code"`
 	RollbackHint string               `json:"rollback_hint,omitempty"`
+	// ApprovalID links an executed command to the single-use approval
+	// that authorized it.
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 // Logger appends JSONL records to disk.

@@ -12,6 +12,8 @@ const (
 	RouteBuiltin RouteKind = "builtin"
 	RouteShell   RouteKind = "shell"
 	RouteAI      RouteKind = "ai"
+	// RouteExplain explains a pasted command and never executes it.
+	RouteExplain RouteKind = "explain"
 )
 
 // Decision is the output of local, sub-millisecond intent routing.
@@ -39,6 +41,11 @@ func Classify(raw string) Decision {
 	// Explicit wrapper meta-commands (:ro, :rw, :plan, :audit, :help, :quit)
 	if strings.HasPrefix(trimmed, ":") {
 		return Decision{Kind: RouteBuiltin, Payload: trimmed}
+	}
+
+	// Explain-only prefix (??) must win over the single-? AI prefix.
+	if strings.HasPrefix(trimmed, "??") {
+		return Decision{Kind: RouteExplain, Payload: strings.TrimSpace(trimmed[2:])}
 	}
 
 	// Explicit AI force prefix (?)

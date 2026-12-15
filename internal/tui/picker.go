@@ -131,6 +131,8 @@ func (m pickerModel) Selected() []int {
 // ErrCanceled. Rows are untrusted and are sanitized before display; the
 // caller maps indexes back to its own validated targets.
 func Pick(header string, rows []string, preselected []bool) ([]int, error) {
+	// Keys pressed while Phase 1 ran must not move or toggle unseen rows.
+	drainInput()
 	res, err := tea.NewProgram(newPicker(header, rows, preselected)).Run()
 	if err != nil {
 		return nil, err

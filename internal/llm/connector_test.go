@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -271,5 +272,29 @@ func TestProviderDefaults(t *testing.T) {
 		if _, err := NewConnector(bad); err == nil {
 			t.Error("invalid configuration accepted")
 		}
+	}
+}
+
+func TestResetBeforeResponseGetsOllamaHint(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			// SO_LINGER 0 turns Close into an RST, like a VM port proxy.
+			_ = conn.(*net.TCPConn).SetLinger(0)
+			_ = conn.Close()
+		}
+	}()
+	c := mustConnector(t, "ollama", "http://"+ln.Addr().String())
+	_, err = c.PlanCommand(context.Background(), "test", EnvContext{})
+	if err == nil || !strings.Contains(err.Error(), "ollama serve") {
+		t.Fatalf("reset: %v", err)
 	}
 }

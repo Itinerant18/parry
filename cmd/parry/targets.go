@@ -9,6 +9,7 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
+	"github.com/user/parry/internal/safety"
 	"github.com/user/parry/internal/tui"
 )
 
@@ -189,4 +190,46 @@ func singleLit(parts []syntax.WordPart) (string, bool) {
 		return "", false
 	}
 	return lit.Value, true
+}
+
+// verify re-runs the Phase 1 discovery command after a two-phase mutation
+// succeeded and reports which targets are still listed (FEATURE_LIST V).
+// It is READ_ONLY, sandboxed, captured, display-only and never diagnosed.
+// Empty output is a valid answer here: every target is gone.
+func (s *session) verify(raw, discovery string, ids []string) {
+	if s.capture == nil || !s.hasSandbox || s.planOnly {
+		return
+	}
+	v := safety.Analyze(discovery, true)
+	if v.RiskTier != safety.RiskReadOnly || v.ApprovalPolicy == safety.PolicyHardBlock {
+		return
+	}
+	a := s.grant("ai_verify", discovery, true, v)
+	res, err := s.execute(a, discovery, s.timeout, true)
+	if err != nil {
+		s.refuse(raw, "ai_verify", discovery, v, err)
+		return
+	}
+	s.logRun(raw, "ai_verify", discovery, v, a, res.ExitCode, "")
+	if res.ExitCode != 0 || res.Canceled || res.TimedOut || len(res.Stdout) >= maxDiscoveryBytes {
+		fmt.Println(tui.Warn("Verification inconclusive: discovery failed or its output may be truncated."))
+		return
+	}
+	listed := map[string]bool{}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			listed[f[0]] = true
+		}
+	}
+	var still []string
+	for _, id := range ids {
+		if listed[id] {
+			still = append(still, id)
+		}
+	}
+	if len(still) == 0 {
+		fmt.Println(tui.OK(fmt.Sprintf("Verified: %d/%d target(s) no longer listed by discovery.", len(ids), len(ids))))
+		return
+	}
+	fmt.Println(tui.Warn(fmt.Sprintf("Verification: %d/%d target(s) still listed: %s", len(still), len(ids), strings.Join(still, " "))))
 }
