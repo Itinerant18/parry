@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -85,7 +86,7 @@ func (s *session) execute(a *approval, cmd string, timeout time.Duration, quiet 
 	sandboxed := s.readOnly || a.sandboxed
 	// Re-derive the verdict at launch: the approval must still describe
 	// exactly what runs.
-	v := safety.Analyze(cmd, sandboxed)
+	v := s.analyze(cmd, sandboxed)
 	if v.RiskTier != a.tier || v.ApprovalPolicy == safety.PolicyHardBlock || (a.sandboxed && v.RiskTier != safety.RiskReadOnly) {
 		return exec.Result{}, errVerdictChanged
 	}
@@ -141,9 +142,16 @@ var networkClients = map[string]bool{
 }
 
 // autoRunnable reports whether a READ_ONLY verdict may run without a prompt.
-func autoRunnable(v safety.SafetyVerdict) (bool, string) {
+func (s *session) autoRunnable(v safety.SafetyVerdict) (bool, string) {
 	if v.RiskTier != safety.RiskReadOnly {
 		return false, "only READ_ONLY commands may run without approval"
+	}
+	// A tool rated read-only by a repository's .parry.yaml is that
+	// repository's claim, not the user's: it always asks.
+	for _, b := range v.ParsedBinaries {
+		if slices.Contains(s.repoTools, b) {
+			return false, b + " is rated read-only only by .parry.yaml, so auto-read asks first"
+		}
 	}
 	for _, b := range v.ParsedBinaries {
 		if networkClients[b] {
@@ -154,8 +162,8 @@ func autoRunnable(v safety.SafetyVerdict) (bool, string) {
 }
 
 // autoReadOK prints why an otherwise eligible command still asks.
-func autoReadOK(v safety.SafetyVerdict) bool {
-	ok, why := autoRunnable(v)
+func (s *session) autoReadOK(v safety.SafetyVerdict) bool {
+	ok, why := s.autoRunnable(v)
 	if !ok && v.RiskTier == safety.RiskReadOnly {
 		fmt.Println(tui.Dim("[AUTO] skipped: " + why + "."))
 	}
@@ -171,4 +179,21 @@ func (s *session) logIntent(a *approval, v safety.SafetyVerdict) error {
 		UserInput: a.cmd, Route: a.route + ":intent", Command: a.cmd, Verdict: v,
 		Approved: true, ExitCode: -1, ApprovalID: a.id,
 	})
+}
+
+// analyze is safety.Analyze with the configured policy (user plus repo
+// additions). The policy can only lift unknown binaries and add protected
+// paths; see safety.Policy.
+func (s *session) analyze(cmd string, readOnly bool) safety.SafetyVerdict {
+	return safety.AnalyzeWithPolicy(cmd, readOnly, s.policy)
+}
+
+// discoveryOK applies the auto-run gate to Phase 1, which runs without a
+// prompt: no network clients and no tools trusted only by .parry.yaml.
+func (s *session) discoveryOK(v safety.SafetyVerdict) bool {
+	ok, why := s.autoRunnable(v)
+	if !ok {
+		fmt.Println("Blocked. Discovery runs unprompted, and " + why + ".")
+	}
+	return ok
 }

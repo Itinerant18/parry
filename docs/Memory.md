@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stages 4A and 4B committed. Stage 4C (connectors and layered config) in progress. Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
+**Active Phase:** Stage 4 (v0.2: 4A, 4B and 4C) complete, committed and pushed. Next: Stage 5 (eval harness, CI/CD, packaging). Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -24,6 +24,9 @@
 | **ADR-012** | **Single-use bound approvals (Stage 4B)** | `cmd/parry/approval.go` `execute` is the only path to a child process. It consumes an approval bound to the command, cwd, session mode and sandbox flag, re-runs `safety.Analyze` at launch (the tier must match and must not be `hard_block`), and enforces a 60 s TTL. It stays out of `internal/safety`, which must remain pure (no clock or nonce). |
 | **ADR-013** | **Model-free `??` explain, grounded in sandboxed `--help`** | No hallucinated flag meanings. A probe runs only when `Analyze("<bin> --help", ro)` is READ_ONLY, so `rm`, `kill`, `mkdir`, `python3`, `tar` and unknown binaries are never probed (their flags stay `[unverified]`). No rule exemption was needed. |
 | **ADR-014** | **PTY scope: raw `[RW]` user commands only** | Aliases and functions in a persistent shell change what a name means while the AST sees only text. Every automatic, AI or sandboxed run stays on fresh Path A subprocesses. Opt-in, started lazily, and the trade-off is shown in the banner and on toggle. |
+| **ADR-015** | **Repo config trust boundary (Stage 4C)** | `.parry.yaml` decodes strictly into a struct with only `policy.read_only_tools` and `policy.protected_paths`, so a malicious repository cannot redirect prompts or keys (no provider, URL, model or key fields exist for it) or enable automation. A violation rejects the whole file with a warning. |
+| **ADR-016** | **Config tool declarations are tiered** | A declaration re-rates the whole command line, so `safety.CanDeclareReadOnly` admits only unknown bare names outside a denylist of command runners and remote shells. User-file tools become READ_ONLY. Repo-file tools become MUTATING (`[y/N]`, blocked in `:ro`, never auto-run, run as discovery or probed). Protected paths only add DESTRUCTIVE redirects. Found in review: `ssh prod 'rm -rf /'` and `busybox rm -rf ~` had been rated READ_ONLY once listed. |
+| **Note** | **Protected paths and raw typed commands** | As in v0.1 Flow 2, raw commands typed in `[RW]` run without a prompt unless `hard_block`, so a protected path only escalates AI-proposed commands (to CONFIRM) and blocks writes in `:ro`. Verified live in a repository with a `.parry.yaml`. |
 
 ## 2. Current Implementation Inventory
 
@@ -43,7 +46,7 @@
 | `cmd/parry/targets.go` | **Verified (Stage 4A)** | Replaces `docker.go`. Validated Docker rows, placeholder-position check, option-like and control-character target rejection, `syntax.Quote`, then `safety.Analyze` via the normal approval gate. |
 | `cmd/parry/approval.go`, `explain.go`, `machine.go`, `fastpath.go`, `ptymode.go` | **Verified (Stage 4B)** | Bound approvals, `??` explain, `-p --json`, no-LLM fast path, PTY gating. Post-run verification lives in `targets.go`. |
 | `internal/exec/pty.go` | **Verified (Stage 4B)** | Path C persistent bash on a `creack/pty` PTY with per-command nonce markers. `RunTo` writer seam and exported `IsInteractive` in `runner.go`. |
-| `internal/config/` | **Planned (`v0.2`, Stage 4C)** | `.parry.yaml` and connectors. |
+| `internal/config/`, `internal/llm/{llamacpp,gemini,anthropic}.go` | **Verified (Stage 4C)** | Layered YAML config with the repo trust boundary; three new stdlib-only connectors behind `Connector`. |
 | `cmd/parryd/`, `gui/` (Rust `GPUI` + `libghostty-vt`) | **Planned (`v0.3`)** | Headless Unix-socket daemon + optional 120fps native GPU GUI window. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
@@ -65,6 +68,8 @@
 - **Router vs PTY aliases:** The router does not know aliases or functions defined in the PTY shell (`pit` routes to AI). Users type `!pit`.
 - **Explain path qualification:** Resolving `filepath.Base("./deploy.sh")` on PATH would have probed a different binary. Explain looks up the literal word; path-qualified names are never probed (regression test added).
 - **Machine mode:** `-p` and `--json` must be used together. It never reads stdin, and its warnings go to stderr so stdout is exactly one JSON line.
+- **Gemini REST shape:** current docs use `generationConfig.responseFormat.text{mimeType, schema}`. The older `responseMimeType` + `responseSchema` (OpenAPI subset) cannot express `additionalProperties: false` or `["string","null"]`. The user confirmed after Stage 4C that this field and the defaults `gemini-3.8-flash` and `claude-haiku-5-5` are current; TECH_STACK has been synced. Not yet exercised against the live API.
+- **Shell splice hazard:** when rewriting files with `head`/`tail`, an empty `grep` match silently produced a duplicated `main.go`. Always assert match counts before splicing.
 - **Memory & Prompt-Injection Safety:** Never `io.ReadAll` unbounded command output (stay on `16 KB` `boundedBuffer`). Always wrap `stderr`/`stdout` in `<untrusted_terminal_output>` and re-run `safety.Analyze` on every Auto-Diagnosis fix.
 
 ## 4. Immediate Resume Queue (Next Actions)
@@ -82,6 +87,10 @@
 10. Stage 4B passed the static build, uncached race suite (378 `--- PASS` lines, zero failures or skips), lint (0 issues), `govulncheck` (no vulnerabilities) and cross-builds for darwin/arm64, darwin/amd64, linux/arm64 and linux/amd64. Static binary 8,036,514 bytes. Piped median 6.35 ms. tmux TTY `--auto-read --pty` startup median 6.69 ms. Idle RSS 8,032 KiB (8,920 KiB once the PTY shell starts). `creack/pty` v1.1.24 is now direct; the `go 1.25.0` directive is unchanged. Auto-read refuses network clients (`curl`, `dig`, `ping` and similar; READ_ONLY static GETs and DNS lookups were otherwise auto-runnable) and drains stdin after each PTY run. One mid-session gate run failed `TestConnectionAndCancellation` identically on HEAD: under WSL `networkingMode=mirrored`, closed loopback ports briefly accepted connections through a Windows-side listener. A rerun passed with no code change. Decisions for review: a no-network sandbox for auto-runs, whether AI commands may ever use the PTY, and whether `--help` probes for non-READ_ONLY binaries should get an exemption. Not yet done: live Ollama/Docker runs, fail-closed audit writes (FEATURE F), and a PTY on macOS (cross-build only).
 
 11. Stage 4B review decisions: keep the network-client fallback; AI commands never use the PTY; no `--help` probe exemptions (unsafe binaries stay `[unverified]`); live Ollama and Docker smoke tests deferred until after 4C. Before the commit, added fail-closed audit (FEATURE F, `:intent` records), scrubbing of `--json` output, and the Ollama hint for reset or dial failures (WSL mirrored networking resets closed loopback ports instead of refusing them; a deterministic RST test now covers it). Gate: 384 `--- PASS` lines, 0 lint issues, no vulnerabilities, 4/4 cross-builds, 8,036,514-byte binary.
+
+12. Stage 4C passed the static build, uncached race suite (494 `--- PASS` lines, zero failures or skips), lint (0 issues), `govulncheck` (no vulnerabilities) and cross-builds for darwin/arm64, darwin/amd64, linux/arm64 and linux/amd64. Static binary 8,343,714 bytes. Piped median 6.58 ms. tmux TTY median 6.60 ms. Idle RSS 8,624 KiB. `gopkg.in/yaml.v3` v3.0.1 is now direct; the `go 1.25.0` directive is unchanged. Live Ollama smoke passed CPU-only. GPU loading failed with CUDA out-of-memory at 4096 and 2048 context while WSL reported 372 MiB in use (Windows-side processes held VRAM); retry on the GPU once that VRAM is free. Docker 29.1.3 had no containers or images (nothing was pulled), so the live run exercised discovery with an empty result. Gemini, Anthropic and llama-server have mock-server contract tests only. `?? docker stats --no-stream` labels `--no-stream` `[unverified]` because only top-level `--help` is probed.
+
+13. Stage 4C review decisions: repository-declared `read_only_tools` stay at the `[y/N]` level (blocked in `:ro`, never auto-run, run as discovery or probed). Defaults (`gemini-3.8-flash`, `claude-haiku-5-5`) and the Gemini `responseFormat` field were confirmed current; TECH_STACK was synced (cloud providers are listed as explicit opt-in, with no fallback chain). Stage 4C is committed, and Stages 4B–4C are pushed with 4A before Stage 5 (GitHub Actions CI).
 
 ## 4a. Post-`v0.2` Backlog
 

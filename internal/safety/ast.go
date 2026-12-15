@@ -2,6 +2,7 @@ package safety
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -121,7 +122,49 @@ var (
 	}
 )
 
+// Policy extends the built-in rules from configuration. It can only ever
+// lift a binary that is otherwise UNKNOWN (never a known, wrapper, interpreter
+// or path-qualified one) to READ_ONLY, and add protected paths that make
+// redirects DESTRUCTIVE. It cannot lower any built-in tier or hard block.
+type Policy struct {
+	ReadOnlyTools  []string // user-trusted: UNKNOWN -> READ_ONLY
+	PromptTools    []string // repo-declared: UNKNOWN -> MUTATING ([y/N], blocked in read-only mode)
+	ProtectedPaths []string
+}
+
+// undeclarable names run other commands, open remote shells or change
+// infrastructure, so their arguments decide the risk. No configuration may
+// declare them read-only. The list cannot be complete, which is why
+// repository-declared tools are only ever lowered to a [y/N] prompt.
+var undeclarable = map[string]bool{
+	"ssh": true, "scp": true, "sftp": true, "rsync": true, "mosh": true, "nc": true, "ncat": true, "netcat": true,
+	"socat": true, "telnet": true, "ftp": true, "busybox": true, "toybox": true, "setsid": true, "stdbuf": true,
+	"unbuffer": true, "chroot": true, "flock": true, "watch": true, "parallel": true, "npx": true, "bunx": true,
+	"pnpx": true, "pnpm": true, "yarn": true, "bun": true, "deno": true, "terraform": true, "tofu": true,
+	"pulumi": true, "ansible": true, "ansible-playbook": true, "salt": true, "helm": true, "systemd-run": true,
+	"runuser": true, "unshare": true, "nsenter": true, "firejail": true, "taskset": true, "chrt": true,
+	"script": true, "expect": true, "tmux": true, "screen": true, "at": true, "batch": true, "crontab": true,
+	"just": true, "task": true, "invoke": true, "fab": true, "docker-compose": true, "vagrant": true,
+	"gcloud": true, "aws": true, "az": true, "psql": true, "mysql": true, "sqlite3": true, "redis-cli": true,
+	"mongo": true, "mongosh": true, "su": true, "doas": true, "pkexec": true, "env": true, "xargs": true,
+}
+
+// CanDeclareReadOnly reports whether configuration may declare name a
+// read-only tool: a bare name the built-in rules do not know and that is
+// not a command runner, remote shell or infrastructure tool.
+func CanDeclareReadOnly(name string) error {
+	if undeclarable[name] {
+		return fmt.Errorf("%q runs other commands or remote shells; its arguments decide the risk", name)
+	}
+	v := Analyze(name, false)
+	if v.RiskTier != RiskUnknownEscalated || !slices.Contains(v.Reasons, "Unknown binary not in allowlist: "+name) {
+		return fmt.Errorf("cannot redefine built-in binary %q (%s)", name, v.RiskTier)
+	}
+	return nil
+}
+
 type analyzer struct {
+	policy Policy
 	// Count occurrences, even when the same binary appeared in a previous pipeline.
 	sources, interpreters int
 	tier                  RiskTier
@@ -182,7 +225,13 @@ func (a *analyzer) addReason(r string) {
 
 // Analyze parses a shell command into an AST and computes a deterministic SafetyVerdict.
 func Analyze(cmd string, readOnlyMode bool) SafetyVerdict {
+	return AnalyzeWithPolicy(cmd, readOnlyMode, Policy{})
+}
+
+// AnalyzeWithPolicy is Analyze with configuration extensions applied.
+func AnalyzeWithPolicy(cmd string, readOnlyMode bool, p Policy) SafetyVerdict {
 	a := newAnalyzer()
+	a.policy = p
 	trimmed := strings.TrimSpace(cmd)
 	if trimmed == "" {
 		return a.finalize(readOnlyMode)
@@ -276,7 +325,7 @@ func (a *analyzer) inspectRedirect(r *syntax.Redirect) {
 	}
 
 	a.addHazard("file_redirect")
-	if isSensitivePath(target) {
+	if isSensitivePath(target) || a.protectedByPolicy(target) {
 		a.escalate(RiskDestructive, "Output redirection targets sensitive path: "+target)
 	} else {
 		a.escalate(RiskMutating, "Output redirection writes to file: "+target)
@@ -483,7 +532,20 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		return
 	}
 
-	// 10. Unknown binary -> fail-closed
+	// 10. Configured read-only tool: only a bare name that matched nothing
+	// above. Path-qualified names were already escalated and stay so.
+	if !strings.Contains(lits[0], "/") && !undeclarable[bin] {
+		if slices.Contains(a.policy.ReadOnlyTools, bin) {
+			a.addReason("Read-only by user configuration: " + bin)
+			return
+		}
+		if slices.Contains(a.policy.PromptTools, bin) {
+			a.escalate(RiskMutating, "Declared read-only only by repository .parry.yaml: "+bin)
+			return
+		}
+	}
+
+	// 11. Unknown binary -> fail-closed
 	a.escalate(RiskUnknownEscalated, "Unknown binary not in allowlist: "+bin)
 }
 
@@ -834,4 +896,14 @@ func hasDestructiveFlags(bin string, args []string) bool {
 	default:
 		return false
 	}
+}
+
+func (a *analyzer) protectedByPolicy(target string) bool {
+	target = filepath.Clean(target)
+	for _, p := range a.policy.ProtectedPaths {
+		if p = filepath.Clean(p); p != "." && p != "" && strings.Contains(target, p) {
+			return true
+		}
+	}
+	return false
 }

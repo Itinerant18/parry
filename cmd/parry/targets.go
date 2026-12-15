@@ -200,7 +200,7 @@ func (s *session) verify(raw, discovery string, ids []string) {
 	if s.capture == nil || !s.hasSandbox || s.planOnly {
 		return
 	}
-	v := safety.Analyze(discovery, true)
+	v := s.analyze(discovery, true)
 	if v.RiskTier != safety.RiskReadOnly || v.ApprovalPolicy == safety.PolicyHardBlock {
 		return
 	}

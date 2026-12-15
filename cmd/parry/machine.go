@@ -77,7 +77,7 @@ func (s *session) machineDecide(prompt string) (machineResult, int) {
 		return r, exitPlannerError
 	}
 	cmd := strings.TrimSpace(*plan.Command)
-	v := safety.Analyze(cmd, s.readOnly)
+	v := s.analyze(cmd, s.readOnly)
 	r.Command, r.RiskTier, r.Hazards = cmd, v.RiskTier, v.DetectedHazards
 	r.ApprovalPolicy = string(v.ApprovalPolicy)
 	if v.RiskTier == safety.RiskReadOnly {
@@ -97,7 +97,7 @@ func (s *session) machineDecide(prompt string) (machineResult, int) {
 		return r, exitDenied
 	case plan.IsTwoPhase || strings.Contains(cmd, placeholder):
 		r.Reason = "two-phase plans need the interactive target picker"
-	case !machineAutoRunnable(v, &r):
+	case !s.machineAutoRunnable(v, &r):
 	case !s.autoRead:
 		r.Reason = "pass --auto-read (with a working OS kernel sandbox) to run READ_ONLY commands"
 	case exec.IsInteractive(cmd):
@@ -129,8 +129,8 @@ func (s *session) machineDecide(prompt string) (machineResult, int) {
 	return r, exitNeedsApproval
 }
 
-func machineAutoRunnable(v safety.SafetyVerdict, r *machineResult) bool {
-	ok, why := autoRunnable(v)
+func (s *session) machineAutoRunnable(v safety.SafetyVerdict, r *machineResult) bool {
+	ok, why := s.autoRunnable(v)
 	if !ok {
 		r.Reason = why
 	}

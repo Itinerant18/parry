@@ -43,7 +43,7 @@ func (s *session) explain(cmd string) {
 		fmt.Println("Usage: ?? <command>")
 		return
 	}
-	v := safety.Analyze(cmd, s.readOnly)
+	v := s.analyze(cmd, s.readOnly)
 	lines := []string{tui.Bold("Explain:") + " " + shown(cmd), tui.Dim("Explain only. Nothing was executed.")}
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
 	if err != nil {
@@ -249,6 +249,7 @@ func (s *session) helpText(bin string) (string, string) {
 		return "", "unquotable name"
 	}
 	probe := q + " --help"
+	// Built-in rules only: a configured read-only tool is never probed.
 	v := safety.Analyze(probe, true)
 	if v.RiskTier != safety.RiskReadOnly || v.ApprovalPolicy == safety.PolicyHardBlock {
 		return "", "its --help probe is " + string(v.RiskTier) + " under AST policy"

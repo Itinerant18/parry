@@ -32,10 +32,12 @@
 | Layer | Technology | GPU / Hardware | Structured Output Mechanism | Recommended Model |
 | :--- | :--- | :--- | :--- | :--- |
 | **Default Local Runtime** | **Ollama (`v0.5+`)** | Apple Silicon **Metal** & NVIDIA **CUDA** | Native `/api/chat` with full JSON Schema in `format` (token-level constrained decoding) | `qwen2.5-coder:7b` (`Q5_K_M` min; ~5.5 GB VRAM, 40–80 tok/s on M-series) |
-| **Minimal Local Runtime** | **`llama.cpp` (`llama-server`)** | **Metal**, **CUDA**, **Vulkan**, **ROCm** | `response_format: json_schema` compiled to **GBNF grammar** | `Qwen2.5-Coder-7B-Instruct-Q5_K_M.gguf` |
-| **Cloud Fallback — OpenAI** | OpenAI / Azure Chat Completions API | Cloud | `response_format: { type: "json_schema", strict: true }` (`llguidance`) | `gpt-4o-mini` / `gpt-4.1-mini` |
-| **Cloud Fallback — Gemini** | Google Gemini API (native or OpenAI-compat) | Cloud | `response_schema` + `responseMimeType: "application/json"` | `gemini-2.5-flash` |
-| **Cloud Fallback — Anthropic** | Anthropic Messages API | Cloud | `output_config.format` (`type: "json_schema"`, GA) | `claude-haiku-4-5` / `claude-sonnet-4-6` |
+| **Minimal Local Runtime** | **`llama.cpp` (`llama-server`)** | **Metal**, **CUDA**, **Vulkan**, **ROCm** | OpenAI-compatible `/v1/chat/completions` with `response_format: { type: "json_schema", json_schema: { schema } }`, compiled to a **GBNF grammar** (`--provider llamacpp`, default `http://127.0.0.1:8080/v1`) | `Qwen2.5-Coder-7B-Instruct-Q5_K_M.gguf` |
+| **Cloud Option — OpenAI** (explicit opt-in) | OpenAI / Azure Chat Completions API | Cloud | `response_format: { type: "json_schema", strict: true }` (`llguidance`); checks `refusal` and `finish_reason` | `gpt-4o-mini` (default) |
+| **Cloud Option — Gemini** (explicit opt-in) | Gemini REST `generateContent` (`v1beta`, `x-goog-api-key` header) | Cloud | `generationConfig.responseFormat.text: { mimeType: "APPLICATION_JSON", schema }` (JSON-Schema mode: `["string","null"]` unions, `additionalProperties: false`); checks `promptFeedback.blockReason` and `finishReason` | `gemini-3.8-flash` (default) |
+| **Cloud Option — Anthropic** (explicit opt-in) | Anthropic Messages API (`x-api-key`, `anthropic-version: 2026-10-21`) | Cloud | `output_config.format` (`type: "json_schema"`, GA, no beta header); checks `stop_reason` `refusal` and `max_tokens` | `claude-haiku-5-5` (default) |
+
+Providers are chosen explicitly (`--provider`, `PARRY_PROVIDER` or the user config file; never from a repo `.parry.yaml`). There is no fallback chain: an unreachable local endpoint fails with a recovery hint, and a vendor key is only ever sent to that vendor's official endpoint.
 
 ## 4. OS Kernel Sandboxing & Security Stack
 

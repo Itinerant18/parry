@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/user/parry/internal/audit"
+	"github.com/user/parry/internal/config"
 	"github.com/user/parry/internal/exec"
 	"github.com/user/parry/internal/llm"
 	"github.com/user/parry/internal/redact"
@@ -63,51 +64,72 @@ type session struct {
 	// pick is the target picker; nil selects the non-interactive v0.1
 	// memory filter.
 	pick func(header string, rows []string, preselected []bool) ([]int, error)
+
+	// policy is the merged config policy; repoTools are the read-only tools
+	// a repository .parry.yaml declared (they never auto-run).
+	policy     safety.Policy
+	repoTools  []string
+	repoConfig string
 }
 
 func main() {
 	readOnly := flag.Bool("read-only", false, "Enforce read-only policy")
-	provider := flag.String("provider", "", "AI provider: ollama (default) or openai")
+	provider := flag.String("provider", "", "AI provider: "+llm.Providers+" (PARRY_PROVIDER; default ollama)")
 	model := flag.String("model", "", "Model name (PARRY_MODEL)")
-	apiBase := flag.String("api-base", "", "Ollama server or OpenAI-compatible API base (PARRY_API_BASE)")
+	apiBase := flag.String("api-base", "", "Provider API base URL (PARRY_API_BASE)")
 	timeoutSec := flag.Int("timeout", 30, "Timeout in seconds for AI-generated commands")
 	autoRead := flag.Bool("auto-read", false, "Auto-run READ_ONLY AI commands inside the OS kernel sandbox (disabled without one)")
 	prompt := flag.String("p", "", "Non-interactive machine mode: plan this prompt (requires --json)")
 	jsonOut := flag.Bool("json", false, "Print one JSON result object for -p")
 	usePTY := flag.Bool("pty", false, "Run raw [RW] shell commands in a persistent PTY shell (env, aliases and cwd persist)")
 	flag.Parse()
-	if *timeoutSec <= 0 {
-		fmt.Fprintln(os.Stderr, "--timeout must be positive")
-		os.Exit(2)
-	}
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if (*prompt != "") != *jsonOut {
 		fmt.Fprintln(os.Stderr, "-p and --json must be used together")
 		os.Exit(exitUsage)
-	}
-	cfg := llm.Config{Provider: *provider, BaseURL: *apiBase, Model: *model}.WithDefaults()
-	client, err := llm.NewConnector(cfg)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	conf, err := config.Load(cwd)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "parry: config:", err)
+		os.Exit(exitUsage)
+	}
+	for _, w := range conf.Warnings {
+		fmt.Fprintln(os.Stderr, tui.Warn("parry: "+tui.Sanitize(w)))
+	}
+	opts := resolveSettings(cliFlags{
+		provider: *provider, model: *model, apiBase: *apiBase, timeout: *timeoutSec,
+		readOnly: *readOnly, autoRead: *autoRead, usePTY: *usePTY, set: set,
+	}, conf.User, os.Getenv)
+	if opts.timeout <= 0 {
+		fmt.Fprintln(os.Stderr, "--timeout must be positive")
+		os.Exit(exitUsage)
+	}
+	cfg := opts.llm.WithDefaults()
+	client, err := llm.NewConnector(cfg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(exitUsage)
+	}
 	logger, err := audit.NewDefaultLogger()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Audit logging unavailable:", err)
+		fmt.Fprintln(os.Stderr, "Audit logging unavailable (state-changing commands will be refused):", err)
 	}
 	// The executor owns the cached startup probe. Use the very same selection
 	// for the banner, :ro and mandatory two-phase discovery.
 	name, available := exec.SandboxAvailable()
 	s := &session{
-		cwd: cwd, readOnly: *readOnly, timeout: time.Duration(*timeoutSec) * time.Second,
+		cwd: cwd, readOnly: opts.readOnly, timeout: time.Duration(opts.timeout) * time.Second,
 		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available,
 		run: exec.Run, capture: capture, auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
+		policy: conf.Policy, repoTools: conf.RepoTools, repoConfig: conf.RepoPath,
 	}
-	if *autoRead {
+	if opts.autoRead {
 		s.setAutoRead(true)
 	}
 	switch {
@@ -121,7 +143,7 @@ func main() {
 	if s.tty {
 		s.pick = tui.Pick
 	}
-	if *usePTY {
+	if opts.usePTY {
 		s.setPTY(true)
 	}
 	// Keep the wrapper alive while the terminal clears an idle input line.
@@ -146,6 +168,9 @@ func (s *session) printBanner() {
 	}
 	if s.autoRead {
 		guard += " · " + tui.Warn("auto-read ON (READ_ONLY AI commands run unprompted; network stays reachable)")
+	}
+	if s.repoConfig != "" {
+		guard += " · " + tui.Dim(fmt.Sprintf("repo policy %s (+%d tools at [y/N], never auto-run)", tui.Sanitize(s.repoConfig), len(s.repoTools)))
 	}
 	if s.ptyMode {
 		guard += " · " + tui.Warn("PTY shell (raw [RW] commands share env/aliases; AST checks the text, not alias expansions)")
@@ -318,7 +343,7 @@ func (s *session) waitFor(label string, fn func(context.Context) error) error {
 // The model's risk hint never influences a verdict or a prompt. It returns a
 // single-use approval bound to cmd, or nil.
 func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerdict, *approval) {
-	v := safety.Analyze(cmd, s.readOnly)
+	v := s.analyze(cmd, s.readOnly)
 	blocked := v.BlockedInReadOnlyMode || v.ApprovalPolicy == safety.PolicyHardBlock
 	if route != "shell" || blocked || s.planOnly {
 		s.printVerdict(v)
@@ -334,7 +359,7 @@ func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerd
 	// kernel sandbox, and the run itself is sandboxed even in [RW]. Fixes
 	// and rollbacks always ask (Rule 1.6). The switch is this gate, not the
 	// verdict policy: Analyze labels every READ_ONLY command auto_allow.
-	case route == "ai" && s.autoRead && s.hasSandbox && autoReadOK(v):
+	case route == "ai" && s.autoRead && s.hasSandbox && s.autoReadOK(v):
 		fmt.Printf("└ %s read-only, running in %s\n", tui.OK("[AUTO]"), s.sandboxName)
 		return v, s.grant(route, cmd, true, v)
 	case s.promptApproval(v, cmd):
@@ -397,7 +422,7 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 			return false
 		}
 		if fix == strings.TrimSpace(cmd) {
-			verdict := safety.Analyze(fix, s.readOnly)
+			verdict := s.analyze(fix, s.readOnly)
 			s.printVerdict(verdict)
 			s.logAudit(raw, "ai_fix", fix, verdict, false, -1, "")
 			fmt.Println("Fix skipped. The suggested command already failed.")
@@ -458,12 +483,13 @@ func (s *session) preview(raw string, discovery *string) (string, bool) {
 		return "", false
 	}
 	cmd := strings.TrimSpace(*discovery)
-	v := safety.Analyze(cmd, true)
+	v := s.analyze(cmd, true)
 	fmt.Printf("%s %s\n", tui.Bold("Phase 1 — Read-only preview (sandboxed):"), shown(cmd))
 	s.printVerdict(v)
 	switch {
 	case v.RiskTier != safety.RiskReadOnly || v.ApprovalPolicy == safety.PolicyHardBlock:
 		fmt.Println("Blocked. Discovery must be strictly read-only.")
+	case !s.discoveryOK(v):
 	case s.planOnly:
 		fmt.Println("[PLAN] Preview skipped.")
 	case !s.hasSandbox:
@@ -555,7 +581,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 	if dockerTemplate {
 		cmd = stopTemplate
 	}
-	initial := safety.Analyze(cmd, s.readOnly)
+	initial := s.analyze(cmd, s.readOnly)
 	if initial.ApprovalPolicy == safety.PolicyHardBlock && !s.planOnly {
 		s.authorize(raw, cmd, "ai", "")
 		return
@@ -626,7 +652,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 	if plan.DryRunCommand != nil && *plan.DryRunCommand != "" {
 		lines = append(lines, tui.Dim("Dry-run:  "+tui.Sanitize(*plan.DryRunCommand)))
 	}
-	fmt.Print(tui.Card(safety.Analyze(cmd, s.readOnly).RiskTier, lines...))
+	fmt.Print(tui.Card(s.analyze(cmd, s.readOnly).RiskTier, lines...))
 	if s.handleShellCommand(raw, cmd, "ai", rollback) && len(verifyIDs) > 0 {
 		s.verify(raw, strings.TrimSpace(*plan.DiscoveryCommand), verifyIDs)
 	}
