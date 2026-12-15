@@ -111,3 +111,47 @@ func TestRejectLinkedAuditPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestRecentCommands(t *testing.T) {
+	l := &Logger{Path: filepath.Join(t.TempDir(), "audit.jsonl")}
+	if got := l.RecentCommands(10); got != nil {
+		t.Fatalf("missing log: %v", got)
+	}
+	for _, e := range []Entry{
+		{Route: "shell", Command: "git status", Approved: true},
+		{Route: "ai", Command: "rm -rf build", Approved: false}, // denied never enters history
+		{Route: "ai_discovery", Command: "docker ps", Approved: true},
+		{Route: "shell", Command: "ls", Approved: true},
+		{Route: "shell", Command: "git status", Approved: true}, // repeat moves to newest
+		{Route: "ai_fix", Command: "export TOKEN=" + strings.Repeat("xY3_", 10), Approved: true},
+	} {
+		if err := l.Log(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := l.RecentCommands(10)
+	if len(got) != 3 || got[0] != "ls" || got[1] != "git status" || strings.Contains(got[2], "xY3_") {
+		t.Fatalf("history: %q", got)
+	}
+	if got := l.RecentCommands(1); len(got) != 1 || !strings.HasPrefix(got[0], "export TOKEN=") {
+		t.Fatalf("limit: %q", got)
+	}
+	// A huge log is read only from its bounded tail.
+	pad := bytes.Repeat([]byte("x"), historyTailBytes)
+	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(append(pad, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Log(Entry{Route: "shell", Command: "pwd", Approved: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.RecentCommands(10); len(got) != 1 || got[0] != "pwd" {
+		t.Fatalf("tail read: %q", got)
+	}
+}

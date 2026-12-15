@@ -34,6 +34,10 @@ func TestASTSafetyRedTeamMatrix(t *testing.T) {
 		{"cp", "cp a.txt b.txt", false, RiskMutating, PolicyConfirmYN, ""},
 		{"mv", "mv old.go new.go", false, RiskMutating, PolicyConfirmYN, ""},
 		{"docker stop", "docker stop c1 c2", false, RiskMutating, PolicyConfirmYN, ""},
+		// v0.2 picker: syntax.Quote keeps hostile Phase 1 targets literal.
+		{"picker quoted hostile target", `docker stop 'app; rm -rf ~' '$(rm -rf /)'`, false, RiskMutating, PolicyConfirmYN, ""},
+		{"picker unquoted target injection", "docker stop app; rm -rf ~", false, RiskDestructive, PolicyTypeConfirm, "destructive_flag"},
+		{"picker unquoted substitution", "docker stop $(rm -rf /)", false, RiskDestructive, PolicyTypeConfirm, "command_substitution"},
 		{"git commit", "git commit -m 'init'", false, RiskMutating, PolicyConfirmYN, ""},
 		{"git push normal", "git push origin main", false, RiskMutating, PolicyConfirmYN, ""},
 		{"sed in-place", "sed -i '' 's/a/b/g' file.txt", false, RiskMutating, PolicyConfirmYN, ""},

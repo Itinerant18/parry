@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/user/parry/internal/exec"
 	"github.com/user/parry/internal/llm"
 	"github.com/user/parry/internal/safety"
+	"github.com/user/parry/internal/tui"
 )
 
 func ptr(s string) *string { return &s }
@@ -311,7 +313,7 @@ func TestDockerMatchingTargets(t *testing.T) {
 	if entries[1].Verdict.RiskTier != safety.RiskMutating || entries[2].Verdict.RiskTier != safety.RiskMutating {
 		t.Fatal("assembled commands did not pass through policy")
 	}
-	if ids, err := dockerTargets("over 1 GiB", rows); err != nil || ids != "123456abcdef" {
+	if ids, err := dockerTargets("over 1 GiB", rows); err != nil || !slices.Equal(ids, []string{"123456abcdef"}) {
 		t.Fatalf("binary units: %q %v", ids, err)
 	}
 }
@@ -368,5 +370,161 @@ func TestRealExecutionAndUndo(t *testing.T) {
 	logs := f.entries(t)
 	if len(logs) != 2 || logs[1].Verdict.ApprovalPolicy != safety.PolicyTypeConfirm || !logs[1].Approved || logs[1].ExitCode != 0 {
 		t.Fatalf("undo did not require typed confirmation: %+v", logs)
+	}
+}
+
+func TestAssembleQuotesHostileTargets(t *testing.T) {
+	for _, tc := range []struct{ id, want string }{
+		{"c1a2b3", "docker stop c1a2b3"},
+		{"app; rm -rf ~", `docker stop 'app; rm -rf ~'`},
+		{"$(rm -rf /)", `docker stop '$(rm -rf /)'`},
+		{"`id`", "docker stop '`id`'"},
+		{"a'b", `docker stop "a'b"`},
+	} {
+		got, err := assemble(stopTemplate, []string{tc.id})
+		if err != nil || got != tc.want {
+			t.Fatalf("assemble(%q) = %q, %v; want %q", tc.id, got, err, tc.want)
+		}
+		// The assembled command is one call with a single literal argument.
+		v := safety.Analyze(got, false)
+		if v.RiskTier != safety.RiskMutating || slices.Contains(v.ParsedBinaries, "rm") || slices.Contains(v.ParsedBinaries, "id") {
+			t.Fatalf("%q escaped its argument: %+v", got, v)
+		}
+	}
+	got, err := assemble(stopTemplate, []string{"c1", "c2 x"})
+	if err != nil || got != "docker stop c1 'c2 x'" {
+		t.Fatalf("multiple targets: %q %v", got, err)
+	}
+}
+
+func TestAssembleRejects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		template string
+		ids      []string
+	}{
+		"leading dash flag":      {stopTemplate, []string{"-rf"}},
+		"long option":            {stopTemplate, []string{"--help"}},
+		"embedded newline":       {stopTemplate, []string{"a\nrm -rf ~"}},
+		"escape sequence":        {stopTemplate, []string{"a\x1b[8m"}},
+		"bidi override":          {stopTemplate, []string{"a\u202Eb"}},
+		"empty id":               {stopTemplate, []string{""}},
+		"no selection":           {stopTemplate, nil},
+		"placeholder as command": {"'<targets>' stop", []string{"c1"}},
+		"placeholder redirect":   {"docker stop > '<targets>'", []string{"c1"}},
+		"placeholder in sh -c":   {"sh -c 'docker stop <targets>'", []string{"c1"}},
+		"placeholder in word":    {"docker stop 'x<targets>'", []string{"c1"}},
+		"two placeholders":       {"docker stop '<targets>' '<targets>'", []string{"c1"}},
+		"compound template":      {"docker stop '<targets>'; rm -rf ~", []string{"c1"}},
+		"background template":    {"docker stop '<targets>' &", []string{"c1"}},
+		"assignment prefix":      {"X=1 docker stop '<targets>'", []string{"c1"}},
+		"no placeholder":         {"docker stop c1", []string{"c1"}},
+	} {
+		if got, err := assemble(tc.template, tc.ids); err == nil {
+			t.Errorf("%s: accepted as %q", name, got)
+		}
+	}
+}
+
+const pickerRows = "123456abcdef api 1.4GiB / 8GiB\nabcdef123456 db 128MiB / 8GiB\n000000000001 web 1000MiB / 8GiB\n"
+
+func pickerSetup(t *testing.T, input string, pick func(string, []string, []bool) ([]int, error)) *fixture {
+	f := setup(t, input)
+	f.pick = pick
+	f.ai.plan = llm.CommandPlan{Command: ptr("docker stop <targets>"), IsTwoPhase: true, DiscoveryCommand: ptr(dockerStats)}
+	f.results = []exec.Result{{Stdout: pickerRows}}
+	return f
+}
+
+func TestPickerSelection(t *testing.T) {
+	const prompt = "find all containers using over 1GB of RAM and stop them"
+	var gotRows []string
+	var gotPre []bool
+	f := pickerSetup(t, "y\n", func(_ string, rows []string, pre []bool) ([]int, error) {
+		gotRows, gotPre = rows, pre
+		return []int{1}, nil // The user overrides the memory preselection.
+	})
+	f.handleAIIntent(prompt, prompt)
+	if !slices.Equal(gotPre, []bool{true, false, true}) || len(gotRows) != 3 {
+		t.Fatalf("preselection: %v %q", gotPre, gotRows)
+	}
+	want := []launch{{dockerStats, true, f.timeout}, {"docker stop abcdef123456", false, f.timeout}}
+	if !slices.Equal(f.launches, want) || f.lastRollback != "docker start abcdef123456" {
+		t.Fatalf("picked target not used: %+v rollback=%q", f.launches, f.lastRollback)
+	}
+	if e := f.entries(t); e[1].Verdict.RiskTier != safety.RiskMutating || !e[1].Approved {
+		t.Fatal("picked command skipped policy")
+	}
+}
+
+func TestPickerWorksWithoutThreshold(t *testing.T) {
+	f := pickerSetup(t, "y\n", func(_ string, _ []string, pre []bool) ([]int, error) {
+		if slices.Contains(pre, true) {
+			t.Fatal("nothing should be preselected without a threshold")
+		}
+		return []int{0, 2}, nil
+	})
+	f.handleAIIntent("stop some containers", "stop some containers")
+	if len(f.launches) != 2 || f.launches[1].cmd != "docker stop 123456abcdef 000000000001" {
+		t.Fatalf("launches: %+v", f.launches)
+	}
+}
+
+func TestPickerAbortsAreAudited(t *testing.T) {
+	for name, pick := range map[string]func(string, []string, []bool) ([]int, error){
+		"esc":            func(string, []string, []bool) ([]int, error) { return nil, tui.ErrCanceled },
+		"empty":          func(string, []string, []bool) ([]int, error) { return nil, nil },
+		"out of range":   func(string, []string, []bool) ([]int, error) { return []int{7, -1}, nil },
+		"picker failure": func(string, []string, []bool) ([]int, error) { return nil, errors.New("no tty") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := pickerSetup(t, "y\n", pick)
+			f.handleAIIntent("stop containers", "stop containers")
+			if len(f.launches) != 1 || !f.launches[0].readonly || f.lastRollback != "" {
+				t.Fatalf("abort reached mutation: %+v", f.launches)
+			}
+			e := f.entries(t)
+			if last := e[len(e)-1]; last.Route != "ai_targets" || last.Approved {
+				t.Fatalf("abort not audited: %+v", last)
+			}
+		})
+	}
+}
+
+func TestPickerNeverSeesInvalidRows(t *testing.T) {
+	for name, rows := range map[string]string{
+		"injected name as id": "app;rm api 2GiB / 8GiB",
+		"truncated":           strings.Repeat(" ", 16384) + "123456abcdef api 2GiB / 8GiB",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := pickerSetup(t, "y\n", func(string, []string, []bool) ([]int, error) {
+				t.Fatal("picker shown for invalid discovery output")
+				return nil, nil
+			})
+			f.results = []exec.Result{{Stdout: rows}}
+			f.handleAIIntent("stop containers", "stop containers")
+			if len(f.launches) != 1 {
+				t.Fatal("invalid rows reached mutation")
+			}
+		})
+	}
+}
+
+func TestPromptCtrlCDenies(t *testing.T) {
+	// Scanner EOF stands in for Ctrl+C: both are errors, and an error must
+	// never read as the empty "yes" of a [Y/n] prompt.
+	f := setup(t, "")
+	f.ai.plan = llm.CommandPlan{Command: ptr("ls")}
+	f.handleAIIntent("list", "list")
+	if len(f.launches) != 0 {
+		t.Fatal("input error approved a command")
+	}
+}
+
+func TestShownQuotesControlBytes(t *testing.T) {
+	if shown("ls -la") != "ls -la" {
+		t.Fatal("plain command altered")
+	}
+	if got := shown("ls \x1b[8m; rm -rf ~"); !strings.HasPrefix(got, `"`) || strings.Contains(got, "\x1b") {
+		t.Fatalf("hidden text reached display: %q", got)
 	}
 }

@@ -24,3 +24,9 @@ func openAuditFile(path string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// openAuditRead opens the log for reading without following links or
+// blocking on a substituted FIFO.
+func openAuditRead(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}

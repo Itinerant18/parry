@@ -3,8 +3,11 @@ package audit
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/user/parry/internal/redact"
@@ -92,4 +95,53 @@ func (l *Logger) Log(e Entry) error {
 		_, err = f.Write(append(line, '\n'))
 	}
 	return errors.Join(err, f.Close())
+}
+
+// historyTailBytes bounds how much of the log Ctrl+R history reads.
+const historyTailBytes = 64 << 10
+
+// RecentCommands returns up to n distinct approved shell and AI commands,
+// oldest first, from the tail of the log. Entries were scrubbed before they
+// were written, so history search needs no separate file on disk.
+func (l *Logger) RecentCommands(n int) []string {
+	if l == nil || l.Path == "" || n <= 0 {
+		return nil
+	}
+	f, err := openAuditRead(l.Path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	offset := max(info.Size()-historyTailBytes, 0)
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, historyTailBytes))
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(string(data), "\n")
+	if offset > 0 {
+		lines = lines[1:] // Drop the partial first line.
+	}
+	// Walk newest first so a repeated command keeps its latest position.
+	seen := map[string]bool{}
+	var out []string
+	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
+		var e Entry
+		if json.Unmarshal([]byte(lines[i]), &e) != nil || !e.Approved || e.Command == "" || seen[e.Command] {
+			continue
+		}
+		switch e.Route {
+		case "shell", "ai", "ai_fix":
+			seen[e.Command] = true
+			out = append(out, e.Command)
+		}
+	}
+	slices.Reverse(out)
+	return out
 }

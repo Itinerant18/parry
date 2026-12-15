@@ -2,7 +2,7 @@
 
 **Last Updated:** December 15, 2026  
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stage 3 (v0.1) complete on WSL2 Ubuntu. Stopped before Stage 4. Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
+**Active Phase:** Stage 4A (v0.2 TUI & two-phase picker) complete on WSL2 Ubuntu. Stopped before Stage 4B pending review. Earlier Git cleanliness and default uncached Stage 1 timing checks remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -10,7 +10,7 @@
 
 | ID | Decision | Rationale |
 | :--- | :--- | :--- |
-| **ADR-001** | **Go 1.23+ (`CGO_ENABLED=0`)** for `v0.1`–`v0.2` core | Single ~12 MB static binary, `<15 ms` cold startup, `<20 MB` idle RSS, zero runtime dependencies. |
+| **ADR-001** | **Go (`CGO_ENABLED=0`)** for `v0.1`–`v0.2` core; `go.mod` requires **1.25.0** since Stage 4A (keeps `govulncheck` clean via `golang.org/x/sys` v0.44.0) | Single ~12 MB static binary, `<15 ms` cold startup, `<20 MB` idle RSS, zero runtime dependencies. |
 | **ADR-002** | **`mvdan.cc/sh/v3`** for AST safety & shell quoting | Pure Go, BSD-3-Clause, full Bash/POSIX/Zsh syntax tree (`syntax.Walk`) + safe `syntax.Quote`; avoids GPL-3.0 `bashlex` and CGo `tree-sitter`. |
 | **ADR-003** | **Standalone CLI wrapper first; optional Rust GUI in `v0.3`** | Works inside Ghostty/Alacritty/Kitty/iTerm2/VS Code immediately; `v0.3` exposes `parryd` over `~/.parry/parryd.sock` for an optional Rust `GPUI` + `libghostty-vt` 1.0 frontend. |
 | **ADR-004** | **GPU-accelerated local AI by default** | Ollama `v0.5+` (Apple Metal / NVIDIA CUDA) with `qwen2.5-coder:7b` (`Q5_K_M` min) or `llama-server` GBNF; zero API cost, offline privacy, cloud fallback via `llm.Connector`. |
@@ -18,6 +18,9 @@
 | **ADR-006** | **Kernel-sandbox-gated `--auto-read` (`v0.2`)** | `[Y/n]` remains default; opt-in `--auto-read` auto-runs `READ_ONLY` AI commands **only** when the startup real-spawn kernel sandbox probe succeeds. |
 | **ADR-007** | **Two-phase blast-radius preview + Bubble Tea picker (`v0.2`)** | Phase 1 runs strictly `READ_ONLY` + sandboxed; Phase 2 escapes selected targets with `syntax.Quote(id, syntax.LangBash)` and re-validates through `safety.Analyze`. |
 | **ADR-008** | **Strict dependency minimalism** | `v0.1`: `mvdan.cc/sh/v3` + stdlib only. `v0.2`: add only Bubble Tea/Lip Gloss/Bubbles, `creack/pty`, and `yaml.v3`. No `langchaingo`, Electron, or Python runtime. |
+| **ADR-009** | **Short-lived inline Bubble Tea programs (Stage 4A)** | One program per prompt, approval, spinner or picker. Each releases raw mode before anything runs, so the v0.1 runner keeps process-group teardown, SIGINT and direct TTY handoff unchanged. `tea.ExecProcess` would only matter with a long-lived program, which would push Path A output through the renderer and turn Ctrl+C into a key event. |
+| **ADR-010** | **No `bubbles/textinput`; own rune-buffer line editor** | `textinput` imports `atotto/clipboard`, whose package init probes PATH for clipboard tools. That took 576 ms per launch on WSL (Windows PATH entries on 9p). Clipboard yank is deferred. |
+| **ADR-011** | **Skip `tea.ExecProcess` (approved after Stage 4A)** | Follows from ADR-009: children always own a released TTY. Verified with Vim. |
 
 ## 2. Current Implementation Inventory
 
@@ -33,7 +36,9 @@
 | `internal/sandbox/` | **Verified on Linux** | A real startup probe selects Bubblewrap, Seatbelt or an explicit `[AST-ONLY]` fallback. Failure disables automatic execution. Native macOS execution still needs a Mac. |
 | `internal/audit/logger.go`, `file_unix.go`, `logger_test.go` | **Verified** | Tests cover private permissions, append order, link rejection and scrubbing verdicts without changing caller data. |
 | `cmd/parry/` | **Verified** | `:plan` prevents execution until `:ro` or `:rw`. Discovery requires both READ_ONLY and a working kernel sandbox. Rollbacks and up to two suggested fixes each require fresh AST review and approval. |
-| `internal/tui/`, `internal/exec/pty.go`, `internal/config/` | **Planned (`v0.2`)** | Bubble Tea target picker, `--auto-read` CLI and toggle, `creack/pty`, `.parry.yaml`. |
+| `internal/tui/` | **Verified (Stage 4A)** | Left-bar cards and badges, line editor with `Ctrl+R` fuzzy search, checkbox picker, spinner. Renders and returns raw selections only. Quoting and assembly live in `cmd/parry/targets.go`. |
+| `cmd/parry/targets.go` | **Verified (Stage 4A)** | Replaces `docker.go`. Validated Docker rows, placeholder-position check, option-like and control-character target rejection, `syntax.Quote`, then `safety.Analyze` via the normal approval gate. |
+| `internal/exec/pty.go`, `internal/config/` | **Planned (`v0.2`)** | `--auto-read` CLI and toggle, `creack/pty`, `.parry.yaml`. |
 | `cmd/parryd/`, `gui/` (Rust `GPUI` + `libghostty-vt`) | **Planned (`v0.3`)** | Headless Unix-socket daemon + optional 120fps native GPU GUI window. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
@@ -46,6 +51,10 @@
 - **Linux `bwrap` Flags:** Always include `--die-with-parent` and `--new-session` so backgrounded child processes cannot survive session teardown, and run a real-spawn probe at startup since restricted Docker containers without `CLONE_NEWUSER` will fail `bwrap`.
 - **`find` Routing Collision:** `find` is on `$PATH` yet starts natural-language prompts (`find all containers...`). Keep the `isNaturalFindArg` heuristic in `internal/router`.
 - **Subcommand-Sensitive Tools:** Base-binary allowlists are unsafe for `git`, `docker`, `kubectl`, `sed`, `awk`, and `curl`. Always inspect `(binary, subcommand, flags)` tuples and bundled short flags (`-rf`, `-fr`).
+- **Bubble Tea v1 terminal query:** `bubbletea`'s own `init()` calls `lipgloss.HasDarkBackground`, which sends OSC 11 + DSR on a TTY before any parry code runs. Real terminals answer DSR immediately. termenv skips the query under `TERM=screen*`/`tmux*`/`dumb`. A terminal that answers neither waits `termenv.OSCTimeout` (5 s). Bubble Tea v2 (`charm.land/...`) removes it. The `github.com/charmbracelet` v1 modules now print deprecation notices.
+- **Cooked typeahead:** Keys typed before a prompt program enters raw mode pass through ICRNL, so Enter arrives as `\n` (`ctrl+j`). The line editor and picker treat `ctrl+j` as Enter.
+- **TTY benchmark harness:** Plain `timeout` runs its child in a background process group, and a tty read then stops on SIGTTIN, which looks like a hang. Use `timeout --foreground`. `script(1)` without a real terminal never answers the Bubble Tea query, so measure in tmux.
+- **Go directive:** Adding the Charm modules raised `go` to 1.24.2. Upgrading `golang.org/x/sys` to v0.44.0 (GO-2026-5024, Windows-only and not called) raised it to 1.25.0.
 - **Memory & Prompt-Injection Safety:** Never `io.ReadAll` unbounded command output (stay on `16 KB` `boundedBuffer`). Always wrap `stderr`/`stdout` in `<untrusted_terminal_output>` and re-run `safety.Analyze` on every Auto-Diagnosis fix.
 
 ## 4. Immediate Resume Queue (Next Actions)
@@ -58,6 +67,11 @@
 6. Stage 3 passed the static build, uncached race suite (305 tests and subtests, zero skips), repository-wide lint (0 issues) and `govulncheck ./...` (no vulnerabilities found). The HTTP transport checks `resp.Body.Close`. No module changes. Static linux/amd64 binary 7,155,874 bytes. On WSL ext4, 21 launches to prompt measured 5.63 ms first, 4.54 ms median and 6,804 KiB idle RSS. Cross-builds passed for linux/arm64, darwin/amd64 and darwin/arm64.
 7. Live local Ollama with `qwen2.5-coder:7b` and 4,096 context ran sandboxed Docker discovery. The daemon returned no containers. With sample rows the CLI proposed stopping just the 1.42 GiB container and the operator declined. A BSD-style `sed -i ''` failed on GNU sed (exit 2). The operator approved the re-checked GNU fix and the temporary sample changed from `foo` to `bar` (exit 0).
 8. The compiled CLI also passed `git status`, the network-to-shell hard block, suggest-only mode and confirmed rollback in a temporary repository. OpenAI-compatible tests used local HTTP fixtures. Stop here pending approval for Stage 4.
+9. Stage 4A passed the static build, uncached race suite (336 `--- PASS` lines, zero failures or skips), repository-wide lint (0 issues), `govulncheck ./...` (no vulnerabilities) and cross-builds for linux/arm64, darwin/amd64 and darwin/arm64. Static linux/amd64 binary 7,930,018 bytes. On WSL ext4, 21 piped launches measured 5.93 ms median. 21 tmux TTY launches to prompt, `:quit` and exit under `TERM=xterm-256color` (Bubble Tea init query sent and answered) measured 6.79 ms first and 6.69 ms median. `--help` measured 2.68 ms median. Idle TTY RSS was 7,936 KiB. A local OpenAI-compatible stub and a `docker` shim drove spinner, sandboxed Phase 1, picker, card, `[y/N]` and `:undo` in tmux. A stray Enter during Phase 1 did not confirm the picker. Also checked: Ctrl+C line clear, Ctrl+R recall, `sleep 30 | cat` interrupt with no orphan, Vim handoff, Ctrl+D exit, sanitized hostile rows, Ctrl+C denial at `[Y/n]`, long-line wrapping, the `NO_COLOR` cursor and `</dev/null` falling back to line mode. Open: keys typed during Phase 1 can move or toggle picker rows before it draws (a live Enter is still required, and the card shows the final IDs). No live Ollama or Docker run yet. Baseline before 4A counted 304 `--- PASS` lines; Memory previously recorded 305.
+
+## 4a. Post-`v0.2` Backlog
+
+- **Bubble Tea v2 migration:** Stay on the deprecated `github.com/charmbracelet` v1 modules for `v0.2` (approved after Stage 4A). After `v0.2`, move to `charm.land/bubbletea/v2`, `lipgloss/v2` and `bubbles/v2`. This removes the init-time OSC 11 + DSR terminal query. Update TECH_STACK first, then re-measure startup.
 
 ## 5. Memory Maintenance Protocol
 

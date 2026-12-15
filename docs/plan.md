@@ -107,12 +107,17 @@ Verified on WSL2 Ubuntu with 305 race-enabled tests and subtests, zero skips, ze
 ## 6. Stage 4 — `v0.2` Interactive TUI, Persistent PTY & Multi-Connector Upgrade
 
 ### 6.1 Bubble Tea TUI & Two-Phase Target Picker (`internal/tui/`)
-- [ ] Migrate REPL to Charm **Bubble Tea** + **Lip Gloss** + **Bubbles** (spinners, bordered flag tables, styled `[RO]`/`[RW]` header, `Ctrl+R` fuzzy history search).
+- [x] Migrate REPL to Charm **Bubble Tea** + **Lip Gloss** + **Bubbles** (spinners, left-bar flag cards, styled `[RO]`/`[RW]` header, `Ctrl+R` fuzzy history search).
+  - Stage 4A: short-lived inline programs for the prompt, approvals, spinner and picker (ADR-009). Non-TTY stdin and `TERM=dumb` keep the v0.1 line REPL. `Ctrl+R` reads approved commands from the scrubbed `audit.jsonl` tail (no new history file).
 - [ ] Swap Path B interactive handoff to `tea.ExecProcess` for seamless terminal raw-mode release/restore.
-- [ ] Build the **Interactive Two-Phase Checkbox Picker:**
+  - Not implemented; superseded by ADR-009: no Bubble Tea program is alive while any child runs, so Path A/B keep the v0.1 runner, process-group teardown and SIGINT handling unchanged. Vim handoff verified in tmux.
+- [x] Build the **Interactive Two-Phase Checkbox Picker:**
   - Parse Phase 1 discovery stdout rows into selectable items (`Space` toggle, `a` select all, `Enter` confirm, `Esc` abort).
   - Escape every selected ID via `syntax.Quote(id, syntax.LangBash)` before substituting into Phase 2 command.
   - Re-run `safety.Analyze` on the assembled Phase 2 command before final approval.
+  - Stage 4A keeps the `docker stop <targets>` allowlist. The memory threshold only preselects rows. Option-like (`-rf`), control-character and empty targets are rejected. The placeholder must be one plain argument. Aborts are audited (`ai_targets`). Rows are sanitized before display.
+
+Stage 4A verified on WSL2 Ubuntu: 336 race-enabled tests and subtests passing, zero skips, 0 lint issues, no vulnerabilities, cross-builds for linux/arm64, darwin/amd64 and darwin/arm64. Static binary 7,930,018 bytes. Piped launch-to-exit median 5.93 ms. tmux TTY launch → prompt → `:quit` → exit median 6.69 ms with `TERM=xterm-256color`, so the Bubble Tea init query is sent and answered (21 runs). Idle TTY RSS 7,936 KiB. A stub planner and `docker` shim drove the full spinner → sandboxed Phase 1 → picker → card → `[y/N]` → `:undo` flow in tmux.
 
 ### 6.2 Kernel-Sandbox-Gated `--auto-read` & Persistent PTY
 - [ ] Add `--auto-read` CLI flag and `:autoread` toggle: auto-execute `READ_ONLY` AI commands **only** when `sandboxAvailable == true`, still printing the command and flag table above output.

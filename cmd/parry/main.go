@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,17 +19,7 @@ import (
 	"github.com/user/parry/internal/redact"
 	"github.com/user/parry/internal/router"
 	"github.com/user/parry/internal/safety"
-)
-
-var (
-	cReset  = "\033[0m"
-	cBold   = "\033[1m"
-	cDim    = "\033[2m"
-	cRed    = "\033[31m"
-	cGreen  = "\033[32m"
-	cYellow = "\033[33m"
-	cBlue   = "\033[34m"
-	cCyan   = "\033[36m"
+	"github.com/user/parry/internal/tui"
 )
 
 const maxDiagRetries = 2
@@ -43,8 +35,17 @@ type session struct {
 	run                func(context.Context, string, string, bool, time.Duration) exec.Result
 	auditLogger        *audit.Logger
 	history            []llm.HistorySnapshot
-	scanner            *bufio.Scanner
 	lastRollback       string
+
+	// Input. On a terminal each prompt is a short-lived Bubble Tea program
+	// that releases raw mode before anything runs, so Path A/B children and
+	// SIGINT handling see a normal terminal. Otherwise (pipes, TERM=dumb,
+	// tests) lines come from scanner.
+	tty     bool
+	scanner *bufio.Scanner
+	// pick is the target picker; nil selects the non-interactive v0.1
+	// memory filter.
+	pick func(header string, rows []string, preselected []bool) ([]int, error)
 }
 
 func main() {
@@ -73,16 +74,16 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Audit logging unavailable:", err)
 	}
-	if _, off := os.LookupEnv("NO_COLOR"); off || os.Getenv("TERM") == "dumb" {
-		cReset, cBold, cDim, cRed, cGreen, cYellow, cBlue, cCyan = "", "", "", "", "", "", "", ""
-	}
 	// The executor owns the cached startup probe. Use the very same selection
 	// for the banner, :ro and mandatory two-phase discovery.
 	name, available := exec.SandboxAvailable()
 	s := &session{
 		cwd: cwd, readOnly: *readOnly, timeout: time.Duration(*timeoutSec) * time.Second,
 		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available, run: exec.Run,
-		auditLogger: logger, scanner: bufio.NewScanner(os.Stdin),
+		auditLogger: logger, scanner: bufio.NewScanner(os.Stdin), tty: tui.Interactive(),
+	}
+	if s.tty {
+		s.pick = tui.Pick
 	}
 	// Keep the wrapper alive while the terminal clears an idle input line.
 	// Child execution and provider calls register their own interrupt handlers.
@@ -99,23 +100,45 @@ func main() {
 }
 
 func (s *session) printBanner() {
-	guard := "[AST-ONLY] OS sandbox unavailable, --auto-read disabled"
+	guard := tui.Warn("[AST-ONLY] OS sandbox unavailable, --auto-read disabled")
 	if s.hasSandbox {
 		guard = "AST + " + s.sandboxName
 	}
-	fmt.Printf("%s%sparry%s — %s · %s · %s\n", cBold, cCyan, cReset, s.client.Name(), s.model, guard)
-	fmt.Println("Type shell commands or plain English. ? AI, ! shell, :plan suggestions, :ro/:rw mode, :help")
+	fmt.Printf("%s — %s · %s · %s\n", tui.Bold(tui.Accent("parry")), s.client.Name(), s.model, guard)
+	fmt.Println(tui.Dim("Type shell commands or plain English. ? AI, ! shell, :plan suggestions, :ro/:rw mode, Ctrl+R history, :help"))
+}
+
+// readLine is the single input path. idle marks the main prompt, where
+// Ctrl+C clears the line and Ctrl+R searches history.
+func (s *session) readLine(prompt string, idle bool) (string, error) {
+	if s.tty {
+		var history func() []string
+		if idle {
+			history = func() []string { return s.auditLogger.RecentCommands(1000) }
+		}
+		line, err := tui.ReadLine(prompt, idle, history)
+		if err == nil || errors.Is(err, io.EOF) || errors.Is(err, tui.ErrCanceled) {
+			return line, err
+		}
+		fmt.Fprintln(os.Stderr, "parry: interactive input unavailable, using line mode:", err)
+		s.tty, s.pick = false, nil
+	}
+	fmt.Print(prompt)
+	if !s.scanner.Scan() {
+		return "", io.EOF
+	}
+	return s.scanner.Text(), nil
 }
 
 func (s *session) loop() {
 	for {
-		s.printPrompt()
-		if !s.scanner.Scan() {
+		raw, err := s.readLine(s.prompt(), true)
+		if errors.Is(err, io.EOF) {
 			fmt.Println()
 			return
 		}
-		line := strings.TrimSpace(s.scanner.Text())
-		if line == "" {
+		line := strings.TrimSpace(raw)
+		if err != nil || line == "" {
 			continue
 		}
 		if line == "exit" || line == ":quit" || line == ":q" {
@@ -134,16 +157,19 @@ func (s *session) loop() {
 	}
 }
 
-func (s *session) printPrompt() {
-	dir := filepath.Base(s.cwd)
-	modeTag := cGreen + "[RW]" + cReset
+func (s *session) prompt() string {
+	mode := "RW"
 	if s.readOnly {
-		modeTag = cBlue + "[RO]" + cReset
+		mode = "RO"
 	}
 	if s.planOnly {
-		modeTag = cCyan + "[PLAN]" + cReset
+		mode = "PLAN"
 	}
-	fmt.Printf("%s %s%s%s %s❯%s ", modeTag, cBold, dir, cReset, cCyan, cReset)
+	exit := ""
+	if n := len(s.history); n > 0 && s.history[n-1].ExitCode != 0 {
+		exit = tui.Alert(fmt.Sprintf("(exit %d) ", s.history[n-1].ExitCode))
+	}
+	return fmt.Sprintf("%s %s %s%s ", tui.ModePill(mode), tui.Bold(filepath.Base(s.cwd)), exit, tui.Accent("❯"))
 }
 
 func (s *session) handleBuiltin(cmd string) {
@@ -154,19 +180,19 @@ func (s *session) handleBuiltin(cmd string) {
 	case ":ro", ":readonly":
 		s.readOnly, s.planOnly = true, false
 		if s.hasSandbox {
-			fmt.Printf("%sLocked into READ-ONLY mode (AST gate + %s).%s\n", cBlue, s.sandboxName, cReset)
+			fmt.Printf("Locked into READ-ONLY mode (AST gate + %s).\n", s.sandboxName)
 		} else {
-			fmt.Printf("%s[AST-ONLY] Read-only mode. OS sandbox unavailable, --auto-read disabled.%s\n", cYellow, cReset)
+			fmt.Println(tui.Warn("[AST-ONLY] Read-only mode. OS sandbox unavailable, --auto-read disabled."))
 		}
 	case ":rw", ":readwrite":
 		s.readOnly, s.planOnly = false, false
-		fmt.Printf("%sSwitched to STANDARD mode. Raw shell commands run directly.%s\n", cGreen, cReset)
+		fmt.Println(tui.OK("Switched to STANDARD mode. Raw shell commands run directly."))
 	case ":undo", ":rollback":
 		if s.lastRollback == "" {
 			fmt.Println("No rollback hint recorded in this session yet.")
 			return
 		}
-		fmt.Printf("%sLast rollback hint:%s %s\n", cYellow, cReset, redact.Scrub(s.lastRollback))
+		fmt.Printf("%s %s\n", tui.Warn("Last rollback hint:"), redact.Scrub(s.lastRollback))
 		s.handleShellCommand(":undo", s.lastRollback, "rollback", "")
 	case ":audit":
 		if s.auditLogger == nil {
@@ -184,6 +210,10 @@ func (s *session) handleBuiltin(cmd string) {
 		fmt.Println("Prefixes:")
 		fmt.Println("  ? <prompt>    Force natural language AI translation")
 		fmt.Println("  ! <command>   Force raw shell execution (still checked in :ro mode)")
+		fmt.Println("Keys:")
+		fmt.Println("  Ctrl+R        Fuzzy search approved command history")
+		fmt.Println("  Ctrl+C        Clear the line (idle) or cancel planning / a prompt")
+		fmt.Println("  Ctrl+D        Exit on an empty line")
 	default:
 		fmt.Printf("Unknown builtin %q. Type :help for options.\n", cmd)
 	}
@@ -197,6 +227,18 @@ func (s *session) env() llm.EnvContext {
 	return env
 }
 
+// waitFor runs an LLM call. On a color terminal a spinner shows and the
+// Ctrl+C key cancels the context; otherwise SIGINT does.
+func (s *session) waitFor(label string, fn func(context.Context) error) error {
+	if s.tty && tui.Animated() {
+		return tui.Spin(label, fn)
+	}
+	fmt.Println(tui.Dim(label))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return fn(ctx)
+}
+
 // authorize is the one approval path for commands, rollbacks and fixes.
 // The model's risk hint never influences a verdict or a prompt.
 func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerdict, bool) {
@@ -207,9 +249,9 @@ func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerd
 	}
 	switch {
 	case blocked:
-		fmt.Printf("%s[BLOCKED]%s Nothing executed.\n", cRed, cReset)
+		fmt.Printf("└ %s Nothing executed.\n", tui.Alert("[BLOCKED]"))
 	case s.planOnly:
-		fmt.Println("[PLAN] Nothing executed.")
+		fmt.Println("└ [PLAN] Nothing executed.")
 	case route == "shell" || s.promptApproval(v, cmd):
 		return v, true
 	default:
@@ -248,7 +290,7 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) {
 			}
 			if rollback != "" {
 				s.lastRollback = rollback
-				fmt.Printf("%sRollback hint saved (:undo): %s%s\n", cDim, redact.Scrub(rollback), cReset)
+				fmt.Println(tui.Dim("Rollback hint saved (:undo): " + redact.Scrub(rollback)))
 			}
 			return
 		}
@@ -276,30 +318,39 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) {
 }
 
 func (s *session) diagnose(cmd string, res exec.Result) string {
-	fmt.Printf("Command exited with code %d. Diagnosing...\n", res.ExitCode)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	d, err := s.client.DiagnoseError(ctx, llm.DiagnosisRequest{
-		FailedCommand: redact.Scrub(cmd), ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env(),
+	fmt.Printf("Command exited with code %d.\n", res.ExitCode)
+	var d llm.ErrorDiagnosis
+	err := s.waitFor("Diagnosing with "+s.model+"...", func(ctx context.Context) error {
+		var err error
+		d, err = s.client.DiagnoseError(ctx, llm.DiagnosisRequest{
+			FailedCommand: redact.Scrub(cmd), ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env(),
+		})
+		return err
 	})
 	if err != nil {
 		fmt.Println("Diagnosis failed:", err)
 		return ""
 	}
-	fmt.Printf("Root cause (%s): %s\nExplanation: %s\n", d.ErrorCategory, d.RootCause, d.PlainExplanation)
+	// Model text is untrusted: strip control sequences before display.
+	lines := []string{
+		tui.Bold("Root Cause ("+tui.Sanitize(d.ErrorCategory)+"):") + " " + tui.Sanitize(d.RootCause),
+		tui.Wrap("Explanation: " + tui.Sanitize(d.PlainExplanation)),
+	}
 	for _, note := range d.FixDiffNotes {
-		fmt.Println("  •", note)
+		lines = append(lines, "  • "+tui.Sanitize(note))
 	}
 	if !d.IsAutoFixable || d.SuggestedFixCommand == nil {
 		for _, step := range d.ManualNextSteps {
-			fmt.Println("  •", step)
+			lines = append(lines, "  • "+tui.Sanitize(step))
 		}
+		fmt.Print(tui.Card(safety.RiskMutating, lines...))
 		return ""
 	}
 	fix := strings.TrimSpace(*d.SuggestedFixCommand)
 	if fix != "" {
-		fmt.Printf("%sSuggested fix:%s %s\n", cBold, cReset, fix)
+		lines = append(lines, "", tui.Bold("Suggested Fix:")+" "+shown(fix))
 	}
+	fmt.Print(tui.Card(safety.RiskMutating, lines...))
 	return fix
 }
 
@@ -312,7 +363,7 @@ func (s *session) preview(raw string, discovery *string) (string, bool) {
 	}
 	cmd := strings.TrimSpace(*discovery)
 	v := safety.Analyze(cmd, true)
-	fmt.Printf("%sPhase 1 — Read-only preview:%s %s\n", cBlue, cReset, cmd)
+	fmt.Printf("%s %s\n", tui.Bold("Phase 1 — Read-only preview (sandboxed):"), shown(cmd))
 	s.printVerdict(v)
 	switch {
 	case v.RiskTier != safety.RiskReadOnly || v.ApprovalPolicy == safety.PolicyHardBlock:
@@ -338,21 +389,58 @@ func (s *session) preview(raw string, discovery *string) (string, bool) {
 	return "", s.planOnly
 }
 
-func (s *session) handleAIIntent(raw, intent string) {
-	fmt.Printf("%sPlanning with %s...%s\n", cDim, s.model, cReset)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	plan, err := s.client.PlanCommand(ctx, redact.Scrub(intent), s.env())
-	stop()
+// chooseTargets returns raw, validated container IDs. The picker returns
+// only row indexes; quoting and assembly happen in assemble.
+func (s *session) chooseTargets(intent, rows string) ([]string, error) {
+	if s.pick == nil {
+		return dockerTargets(intent, rows)
+	}
+	targets, limit, err := dockerRows(intent, rows)
 	if err != nil {
-		fmt.Printf("%sPlanner error:%s %v\n", cRed, cReset, err)
+		return nil, err
+	}
+	labels := make([]string, len(targets))
+	pre := make([]bool, len(targets))
+	for i, t := range targets {
+		labels[i], pre[i] = t.Row, t.Over
+	}
+	header := "Select targets for: docker stop"
+	if limit != "" {
+		header += " (preselected: " + limit + ")"
+	}
+	picked, err := s.pick(header, labels, pre)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, i := range picked {
+		if i >= 0 && i < len(targets) {
+			ids = append(ids, targets[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("no targets selected")
+	}
+	return ids, nil
+}
+
+func (s *session) handleAIIntent(raw, intent string) {
+	var plan llm.CommandPlan
+	err := s.waitFor("Planning with "+s.model+"...", func(ctx context.Context) error {
+		var err error
+		plan, err = s.client.PlanCommand(ctx, redact.Scrub(intent), s.env())
+		return err
+	})
+	if err != nil {
+		fmt.Printf("%s %v\n", tui.Alert("Planner error:"), err)
 		return
 	}
 	if plan.NeedsClarification {
 		question := "Please clarify your request."
 		if plan.ClarificationQuestion != nil && *plan.ClarificationQuestion != "" {
-			question = *plan.ClarificationQuestion
+			question = tui.Sanitize(*plan.ClarificationQuestion)
 		}
-		fmt.Println("Clarification needed:", question)
+		fmt.Print(tui.Card(safety.RiskReadOnly, "Clarification needed: "+question))
 		return
 	}
 	if plan.Command == nil || strings.TrimSpace(*plan.Command) == "" {
@@ -362,9 +450,9 @@ func (s *session) handleAIIntent(raw, intent string) {
 	cmd := strings.TrimSpace(*plan.Command)
 	// Treat the reserved placeholder as a literal argument, never as shell
 	// redirection. The final assembled action goes through authorize again.
-	dockerTemplate := cmd == "docker stop <targets>" || cmd == "docker stop '<targets>'"
+	dockerTemplate := cmd == "docker stop <targets>" || cmd == stopTemplate
 	if dockerTemplate {
-		cmd = "docker stop '<targets>'"
+		cmd = stopTemplate
 	}
 	initial := safety.Analyze(cmd, s.readOnly)
 	if initial.ApprovalPolicy == safety.PolicyHardBlock && !s.planOnly {
@@ -372,7 +460,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 		return
 	}
 	canResolve := dockerTemplate && plan.IsTwoPhase && plan.DiscoveryCommand != nil && strings.TrimSpace(*plan.DiscoveryCommand) == dockerStats
-	if !s.planOnly && strings.Contains(cmd, "<targets>") && !canResolve {
+	if !s.planOnly && strings.Contains(cmd, placeholder) && !canResolve {
 		fmt.Println("Blocked. The proposed targets cannot be resolved safely.")
 		s.logAudit(raw, "ai", cmd, initial, false, -1, "")
 		return
@@ -387,89 +475,111 @@ func (s *session) handleAIIntent(raw, intent string) {
 			return
 		}
 		if dockerTemplate && !s.planOnly {
-			ids, err := dockerTargets(intent, rows)
+			ids, err := s.chooseTargets(intent, rows)
+			var stop, start string
+			if err == nil {
+				stop, err = assemble(stopTemplate, ids)
+			}
+			if err == nil {
+				start, err = assemble(startTemplate, ids)
+			}
 			if err != nil {
 				fmt.Println("Stopped:", err)
+				s.logAudit(raw, "ai_targets", cmd, initial, false, -1, "")
 				return
 			}
-			cmd = "docker stop " + ids
+			cmd = stop
 			plan.Tokens = []llm.CommandToken{
 				{Token: "docker", Role: "binary", Explanation: "Manage Docker resources"},
 				{Token: "stop", Role: "subcommand", Explanation: "Stop the listed containers"},
-				{Token: ids, Role: "argument", Explanation: "Use IDs matching the memory threshold"},
+				{Token: strings.TrimPrefix(stop, "docker stop "), Role: "argument", Explanation: "Use the selected container IDs"},
 			}
-			rollback := "docker start " + ids
-			plan.RollbackHint = &rollback
+			plan.RollbackHint = &start
 		}
-	}
-	fmt.Printf("%s%sProposed command:%s %s\n", cBold, cCyan, cReset, cmd)
-	if plan.Summary != "" {
-		fmt.Println("Summary:", plan.Summary)
-	}
-	s.printTokenTable(plan.Tokens)
-	if plan.DryRunCommand != nil && *plan.DryRunCommand != "" {
-		fmt.Println("Dry-run option:", *plan.DryRunCommand)
 	}
 	rollback := ""
 	if plan.RollbackHint != nil {
 		rollback = strings.TrimSpace(*plan.RollbackHint)
 	}
+	// The proposal card. Model-written prose is sanitized; the command is
+	// printed verbatim on its own line so it copies cleanly, and is judged
+	// by safety.Analyze in authorize, never by its rendering.
+	lines := []string{tui.Bold("Proposed:") + " " + shown(cmd)}
+	if plan.Summary != "" {
+		lines = append(lines, tui.Wrap("Summary:  "+tui.Sanitize(plan.Summary)))
+	}
+	if rollback != "" {
+		lines = append(lines, tui.Dim("Rollback: "+shown(rollback)+"  (saved to :undo on success)"))
+	}
+	if len(plan.Tokens) > 0 {
+		lines = append(lines, "")
+		for _, tok := range plan.Tokens {
+			lines = append(lines, fmt.Sprintf("  %s %s %s",
+				tui.Bold(fmt.Sprintf("%-14s", tui.Sanitize(tok.Token))),
+				tui.Dim(fmt.Sprintf("%-12s", "("+tui.Sanitize(tok.Role)+")")),
+				tui.Sanitize(tok.Explanation)))
+		}
+	}
+	if plan.DryRunCommand != nil && *plan.DryRunCommand != "" {
+		lines = append(lines, tui.Dim("Dry-run:  "+tui.Sanitize(*plan.DryRunCommand)))
+	}
+	fmt.Print(tui.Card(safety.Analyze(cmd, s.readOnly).RiskTier, lines...))
 	s.handleShellCommand(raw, cmd, "ai", rollback)
 }
 
-func (s *session) printTokenTable(tokens []llm.CommandToken) {
-	if len(tokens) == 0 {
-		return
+// shown renders a command for display. One carrying control or format
+// characters is Go-quoted, so escape sequences can never hide part of what
+// would run.
+func shown(cmd string) string {
+	if cmd != tui.Sanitize(cmd) {
+		return fmt.Sprintf("%q", cmd)
 	}
-	fmt.Printf("%sFlag & Token Breakdown:%s\n", cDim, cReset)
-	for _, tok := range tokens {
-		fmt.Printf("  %-18s %-11s %s\n", cBold+tok.Token+cReset, cDim+"("+tok.Role+")"+cReset, tok.Explanation)
-	}
+	return cmd
 }
 
 func (s *session) printVerdict(v safety.SafetyVerdict) {
-	color := cGreen
-	switch v.RiskTier {
-	case safety.RiskMutating:
-		color = cYellow
-	case safety.RiskDestructive, safety.RiskUnknownEscalated:
-		color = cRed
-	}
-	fmt.Printf("%s[%s]%s policy=%s", color+cBold, v.RiskTier, cReset, v.ApprovalPolicy)
+	head := fmt.Sprintf("%s policy=%s", tui.Badge(v.RiskTier), v.ApprovalPolicy)
 	if len(v.DetectedHazards) > 0 {
-		fmt.Printf(" hazards=%v", v.DetectedHazards)
+		head += fmt.Sprintf(" · hazards=%v", v.DetectedHazards)
 	}
-	fmt.Println()
+	if s.hasSandbox && s.readOnly {
+		head += " · sandbox=" + s.sandboxName
+	}
+	lines := []string{head}
 	for _, r := range v.Reasons {
-		fmt.Printf("  %s! %s%s\n", cDim, r, cReset)
+		lines = append(lines, tui.Dim("  ! "+tui.Sanitize(r)))
 	}
+	fmt.Print(tui.Card(v.RiskTier, lines...))
 }
 
 func (s *session) promptApproval(v safety.SafetyVerdict, cmd string) bool {
+	var prompt string
 	switch v.ApprovalPolicy {
 	case safety.PolicyAutoAllow:
-		fmt.Printf("Run read-only command? [Y/n]: ")
-		if !s.scanner.Scan() {
-			return false
-		}
-		ans := strings.ToLower(strings.TrimSpace(s.scanner.Text()))
-		return ans == "" || ans == "y" || ans == "yes"
+		prompt = "Run read-only command? [Y/n]: "
 	case safety.PolicyConfirmYN:
-		fmt.Printf("Approve mutating command? [y/N]: ")
-		if !s.scanner.Scan() {
-			return false
-		}
-		ans := strings.ToLower(strings.TrimSpace(s.scanner.Text()))
-		return ans == "y" || ans == "yes"
+		prompt = "Approve mutating command? [y/N]: "
 	case safety.PolicyTypeConfirm:
-		fmt.Printf("%sDESTRUCTIVE/ESCALATED:%s Type %sCONFIRM%s to run %q: ", cRed+cBold, cReset, cBold, cReset, cmd)
-		if !s.scanner.Scan() {
-			return false
-		}
-		return s.scanner.Text() == "CONFIRM"
+		// Print the full command with fmt (the terminal soft-wraps it); a
+		// long prompt line would be clipped by the inline renderer.
+		fmt.Printf("%s Type %s to run %q\n", tui.Alert("DESTRUCTIVE/ESCALATED:"), tui.Bold("CONFIRM"), cmd)
+		prompt = "Type CONFIRM: "
 	default:
 		return false
 	}
+	// Ctrl+C and EOF always deny, even where an empty answer means yes.
+	ans, err := s.readLine("└ "+prompt, false)
+	if err != nil {
+		return false
+	}
+	if v.ApprovalPolicy == safety.PolicyTypeConfirm {
+		return ans == "CONFIRM"
+	}
+	ans = strings.ToLower(strings.TrimSpace(ans))
+	if v.ApprovalPolicy == safety.PolicyAutoAllow {
+		return ans == "" || ans == "y" || ans == "yes"
+	}
+	return ans == "y" || ans == "yes"
 }
 
 func (s *session) recordHistory(cmd string, exitCode int) {

@@ -8,7 +8,7 @@
 
 | Choice | Specification | Why It Wins for `parry` |
 | :--- | :--- | :--- |
-| **Language** | **Go 1.23+** | Compiles to a single static binary (`CGO_ENABLED=0`) with `<15 ms` startup, `<20 MB` idle RSS, and first-class goroutines for concurrent `stdout`/`stderr` streaming, ring buffering, and `SIGINT` cancellation. |
+| **Language** | **Go 1.25.0+** (`go.mod` directive since Stage 4A; `v0.1` shipped on 1.23) | Compiles to a single static binary (`CGO_ENABLED=0`) with `<15 ms` startup, `<20 MB` idle RSS, and first-class goroutines for concurrent `stdout`/`stderr` streaming, ring buffering, and `SIGINT` cancellation. |
 | **Primary Targets** | `darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64` | Native cross-compilation without Docker or C toolchains; covers Apple Silicon, Intel Macs, Linux servers, and WSL2. |
 | **Build Flags** | `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"` | Strips debug symbols for a ~10–14 MB zero-dependency executable. |
 
@@ -20,7 +20,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.1`** | `mvdan.cc/sh/v3` | BSD-3-Clause | Bash/POSIX/Zsh AST parser (`syntax.Walk`) & safe escaping (`syntax.Quote`) | Pure Go (no CGo); strongest shell AST parser in any language; avoids GPL-3.0 `bashlex` and C-binding friction of `tree-sitter-bash`. |
 | **`v0.1`** | Go Standard Library (`net/http`, `os/exec`, `syscall`, `encoding/json`, `regexp`) | BSD-3-Clause | LLM HTTP client, process-group runner, secret redactor, JSONL audit log | Zero external dependency bloat; full control over timeouts, context cancellation, and strict JSON parsing. |
-| **`v0.2`** | `github.com/charmbracelet/bubbletea` | MIT | Elm-style MVU interactive TUI loop, spinners, `tea.ExecProcess` TTY handoff | Battle-tested Go TUI framework with clean raw-mode release for `vim`/`ssh` and low memory overhead. |
+| **`v0.2`** | `github.com/charmbracelet/bubbletea` (v1.3.11; v1 line kept for `v0.2`, v2 moves to `charm.land`) | MIT | Elm-style MVU interactive TUI loop, spinners, `tea.ExecProcess` TTY handoff | Battle-tested Go TUI framework with clean raw-mode release for `vim`/`ssh` and low memory overhead. |
 | **`v0.2`** | `github.com/charmbracelet/lipgloss` + `bubbles` | MIT | Styled risk badges, flag tables, `Ctrl+R` history search, 2-phase checkbox picker | Native companion to Bubble Tea; declarative layout without Electron or ncurses C bindings. |
 | **`v0.2`** | `github.com/creack/pty` | MIT | Persistent PTY master/slave allocation & `SIGWINCH` resize forwarding | De facto lightweight Go PTY package for Unix platforms. |
 | **`v0.2`** | `gopkg.in/yaml.v3` | MIT / Apache-2.0 | Parsing `~/.config/parry/config.yaml` and repo-local `.parry.yaml` | Minimal, standard YAML parser for custom safety rules and provider defaults. |
