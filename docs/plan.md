@@ -210,7 +210,15 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 
 - [x] **Release [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0)** from the annotated tag at `200251f`. [CI](https://github.com/Itinerant18/parry/actions/runs/49600650506) and the [release workflow](https://github.com/Itinerant18/parry/actions/runs/49606925284) passed. All four downloaded archives (Linux and macOS on amd64 and arm64) contained executable `parry` and `parryd` binaries and matched the published [SHA-256 checksums](https://github.com/Itinerant18/parry/releases/download/v0.3.0/checksums.txt).
 
-### 8.3 Deferred Rust GUI
+### 8.3 Stage 6C-1 — Rust bootstrap, RPC client and minimal GPUI shell
+
+- [x] Probe WSL2 Ubuntu, WSLg and the Rust, graphics and VT toolchains. See [the bootstrap notes](../gui/README.md) for versions, missing packages and commands.
+- [x] Create the independent `gui/` Cargo workspace. Keep routing, policy, review issuance, execution, redaction and model access in `parryd`.
+- [x] Implement all six [daemon methods](parryd.md) in `parry-rpc`, including target selection, streamed stdout and stderr, request correlation and disconnect cancellation.
+- [x] Pass eight unit tests and one integration test against a freshly built Go daemon with a temporary home. Verify Clippy with warnings denied, the uncached Go race suite, Go lint and both stripped static binaries.
+- [ ] Build and display the minimal GPUI shell with mode and connection status, command input and a basic output pane. The GPUI 0.3.0 core compiled. The Wayland/X11 build stopped at missing `pkg-config` and `c++`. The Ghostty binding needs Zig 0.17.x. Stop for review at the tested RPC client.
+
+### 8.4 Stage 6C-2 — Deferred terminal grid and interactive cards
 
 - [ ] **Native GPU Terminal Window (`gui/` in Rust):**
   - Embed **`libghostty-vt` 1.0** (MIT C ABI, `<1 MB`) for VT100 escape sequences and scrollback state.

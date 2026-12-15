@@ -1,8 +1,8 @@
 # Project Memory & Decision Log: `parry`
 
-**Last Updated:** December 15, 2026  
+**Last Updated:** December 16, 2026
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) shipped at `200251f` with the Stage 6A daemon and Stage 6B agent guardrails. The Rust GUI remains deferred. The Homebrew tap and the earlier Stage 1 timing check remain open.
+**Active Phase:** Stage 6C-1 paused for review after the Rust RPC client passed verification. The native GPUI shell is blocked on WSL2 build prerequisites. Stage 6C-2 remains deferred. [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) at `200251f` is the published release. The Homebrew tap and earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -54,7 +54,8 @@
 | `.github/workflows/{ci,release}.yml`, `.goreleaser.yaml`, `SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/demo.tape` | **Verified (v0.3.0)** | GitHub Actions published both binaries in each archive. Local checks passed for GoReleaser config and snapshot builds, actionlint v1.7.12 and `vhs validate`. The README links the tape because `docs/demo.gif` has not been rendered. |
 | `cmd/parryd/`, `internal/core/` | **Verified on Linux (Stage 6A)** | [Six JSON-RPC methods](parryd.md), same-user Unix socket, redacted stream notifications, shared approval checks and provider resolution. Build with `make daemon`. |
 | `cmd/parry/check.go`, `agents.go`, `mcp.go` | **Verified on Linux (Stage 6B)** | [Agent hooks and MCP](agents.md) share policy, audit and sandboxed capture without starting providers. |
-| `gui/` (Rust `GPUI` + `libghostty-vt`) | **Deferred** | Optional 120fps native GPU GUI window. |
+| [`gui/crates/parry-rpc`](../gui/README.md) | **Verified on Linux (Stage 6C-1)** | Standalone Cargo workspace, typed Unix socket client, six methods and disconnect cancellation. |
+| `gui/crates/parry-gui` | **Blocked before implementation** | GPUI native backend and Ghostty prerequisites are missing. No grid or interactive cards yet. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
 
@@ -132,6 +133,13 @@
 19. [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) shipped on December 15, 2026.
     - [CI](https://github.com/Itinerant18/parry/actions/runs/49600650506) passed at `200251f`. The annotated tag points to that commit. [Release run 49606925284](https://github.com/Itinerant18/parry/actions/runs/49606925284) published four archives and a separate `checksums.txt`.
     - All four downloads matched the published SHA-256 values. Each contained executable `parry` and `parryd` files. Go metadata for all eight binaries confirmed the expected OS and architecture, `CGO_ENABLED=0`, `-trimpath` and revision `200251f`. The downloaded linux/amd64 CLI printed `parry 0.3.0` on WSL2 Ubuntu.
+
+20. Stage 6C-1 bootstrap checkpoint on WSL2 Ubuntu 24.04.
+    - Installed user-local stable Rust and Cargo 1.100.1, Clippy and rustfmt without changing shell profiles. Source `$HOME/.cargo/env`. System packages were left unchanged.
+    - WSLg exposes `:0`, `wayland-0` and `/dev/dxg`. Both OpenGL and Vulkan reported CPU rendering through Mesa llvmpipe. The GPUI 0.3.0 core and default platform probe built, but enabling `gpui_platform` features `wayland` and `x11` failed in Fontconfig and FreeType. Check the [native prerequisites](../gui/README.md) before resuming.
+    - `ghostty-vt-sys` 0.9.0 for libghostty-vt 1.0.1 resolved but could not find Zig 0.17.x. `alacritty_terminal` 0.26.0 compiled in isolation. No VT dependency was adopted. Retain Ghostty as the first choice and revisit the fallback only if the native build remains blocked.
+    - Rust verification passed eight unit tests, one real-daemon integration test, formatting and Clippy with warnings denied. The test used Bubblewrap and a temporary HOME and verified separate sessions, stale approval refusal, both output streams and process termination on drop. Planner and diagnosis response shapes were tested with local fixtures.
+    - The uncached Go race suite and lint passed. Static linux/amd64 builds measured 8,425,634 bytes for `parry` and 7,495,842 bytes for `parryd`. No Go changes or protocol fixes were needed.
 
 ## 4a. Post-`v0.2` Backlog
 
