@@ -12,20 +12,21 @@ var secretPatterns = []*regexp.Regexp{
 	// AWS Access Key ID
 	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 	// GitHub tokens
-	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9_]{36,}\b`),
+	regexp.MustCompile(`\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{36,}\b`),
 	// OpenAI / Anthropic style keys
-	regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b`),
+	regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}`),
 	// Google API keys
-	regexp.MustCompile(`\bAIza[0-9A-Za-z\-_]{35}\b`),
+	regexp.MustCompile(`\bAIza[0-9A-Za-z\-_]{35}`),
 	// JWT tokens
-	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`),
 	// Bearer authorization header
 	regexp.MustCompile(`(?i)(Authorization:\s*Bearer\s+)[^\s"']+`),
 	// Basic auth in URLs
-	regexp.MustCompile(`(https?://[^/\s:@]+:)[^/\s@]+(@)`),
+	regexp.MustCompile(`(?i)(https?://[^/\s:@]+:)[^/\s@]+(@)`),
 }
 
-var assignmentRe = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASS|PWD|AUTH|CRED)[A-Z0-9_]*\s*[=:]\s*)([^\s"']+|"[^"]+"|'[^']+')`)
+var passwordRe = regexp.MustCompile(`(?i)PASS|PWD|TOKEN|SECRET|CRED`)
+var assignmentRe = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASS|PWD|AUTH|CRED)[A-Z0-9_]*["']?\s*[=:]\s*)([^\s"']+|"(?:\\.|[^"\\])*"|'[^']*')`)
 
 // Scrub removes known API keys, tokens, private keys, and high-entropy secret assignments.
 func Scrub(input string) string {
@@ -35,7 +36,7 @@ func Scrub(input string) string {
 			if strings.HasPrefix(strings.ToLower(match), "authorization:") {
 				return "Authorization: Bearer [REDACTED]"
 			}
-			if strings.HasPrefix(match, "http") && strings.Contains(match, "@") {
+			if strings.HasPrefix(strings.ToLower(match), "http") && strings.Contains(match, "@") {
 				return re.ReplaceAllString(match, "${1}[REDACTED]${2}")
 			}
 			return "[REDACTED]"
@@ -48,7 +49,9 @@ func Scrub(input string) string {
 			return match
 		}
 		val := strings.Trim(parts[2], `"'`)
-		if len(val) >= 8 || shannonEntropy(val) > 3.5 {
+		// Also hide short passwords and low-entropy assignments. Entropy alone
+		// cannot distinguish a real credential from an ordinary short value.
+		if shannonEntropy(val) > 3.5 || len(val) >= 8 || passwordRe.MatchString(parts[1]) {
 			return parts[1] + "[REDACTED]"
 		}
 		return match
@@ -66,7 +69,10 @@ func shannonEntropy(s string) float64 {
 		counts[r]++
 	}
 	var entropy float64
-	length := float64(len(s))
+	var length float64
+	for _, c := range counts {
+		length += float64(c)
+	}
 	for _, c := range counts {
 		p := float64(c) / length
 		entropy -= p * math.Log2(p)

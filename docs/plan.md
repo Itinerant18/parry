@@ -14,89 +14,95 @@ Every stage below is ordered **safety-first, LLM-second, TUI-third, GUI-last** s
 
 ## 2. Stage 0 — Local Environment & Repository Bootstrap
 
-- [ ] **Install Core Toolchain (macOS / Linux):**
+- [x] **Install Core Toolchain (macOS / Linux):**
   - Install Go 1.23+ (`brew install go` or official tarball) and verify `go version`.
   - Install Ollama (`brew install ollama`), start `ollama serve`, and pull `qwen2.5-coder:7b` (`Q5_K_M` or higher) for Apple Metal / NVIDIA CUDA local inference.
   - Install quality & demo tools: `golangci-lint`, `govulncheck`, `vhs`, and `goreleaser` (optional for Stage 5).
-- [ ] **Initialize Repository Structure:**
+- [x] **Initialize Repository Structure:**
   - Create git repository `parry`, add MIT `LICENSE`, `.gitignore` (`parry`, `dist/`, `*.prof`, `.env`), and `go.mod` (`module github.com/user/parry`, `go 1.23`, `mvdan.cc/sh/v3`).
-  - Place specification docs in `docs/` (`PRD.md`, `ARCHITECTURE.md`, `APP_FLOW.md`, `TECH_STACK.md`, `PLAN.md`).
+  - Place all eight specs in `docs/` and copy `docs/Rule.md` to the root `AGENTS.md`.
   - Create `Makefile` with targets: `build`, `test`, `race`, `lint`, `vuln`, `bench`, `install`, `clean`.
 - [ ] **Exit Gate 0:** `git status` clean, `ollama run qwen2.5-coder:7b "hi"` responds on GPU, and `go mod tidy` succeeds.
+  - WSL2 Ubuntu verified the module and started a read-only Bubblewrap process. Local Ollama answered "hi" with Q5_K_M on 75% GPU / 25% CPU. The working tree already had a local README edit before bootstrap and changes remain uncommitted.
 
 ## 3. Stage 1 — Deterministic Safety, Redaction & Audit Core (`v0.1` — Zero LLM)
 
 ### 3.1 AST Safety Engine (`internal/safety/ast.go`)
-- [ ] Define `RiskTier` (`READ_ONLY`, `MUTATING`, `DESTRUCTIVE`, `UNKNOWN_ESCALATED`), `ApprovalPolicy` (`auto_allow`, `confirm_yn`, `type_confirm`, `hard_block`), and `SafetyVerdict`.
-- [ ] Parse input strings using `syntax.NewParser(syntax.Variant(syntax.LangBash))`; fail closed (`UNKNOWN_ESCALATED` + `parse_error`) on any syntax error.
-- [ ] Walk AST recursively via `syntax.Walk`, propagating the **maximum** risk tier across pipes (`|`, `|&`), chains (`&&`, `||`, `;`), and subshells.
-- [ ] Implement **pipe-to-shell hard block** (`curl`/`wget`/`base64` piped to `sh`/`bash`/`zsh`/`python3`/`node` → `network_pipe_to_shell` + `hard_block`).
-- [ ] Implement **redirection audit** (`>`, `>>`, `>|`, `&>`, `&>>`): allow `/dev/null` and `2>&1`; classify local writes as `MUTATING`; escalate sensitive paths (`/etc/`, `/usr/`, `/System/`, `~/.ssh`, `~/.zshrc`, `.git/hooks`, `.git/config`) to `DESTRUCTIVE`.
-- [ ] Flag `$(...)` / backticks (`command_substitution`) and `<(...)` (`process_substitution`) as `DESTRUCTIVE`.
-- [ ] Implement **recursive wrapper unwrapping** (max depth 4):
+- [x] Define `RiskTier` (`READ_ONLY`, `MUTATING`, `DESTRUCTIVE`, `UNKNOWN_ESCALATED`), `ApprovalPolicy` (`auto_allow`, `confirm_yn`, `type_confirm`, `hard_block`), and `SafetyVerdict`.
+- [x] Parse input strings using `syntax.NewParser(syntax.Variant(syntax.LangBash))`; fail closed (`UNKNOWN_ESCALATED` + `parse_error`) on any syntax error.
+- [x] Walk AST recursively via `syntax.Walk`, propagating the **maximum** risk tier across pipes (`|`, `|&`), chains (`&&`, `||`, `;`), and subshells.
+- [x] Implement **pipe-to-shell hard block** (`curl`/`wget`/`base64` piped to `sh`/`bash`/`zsh`/`python3`/`node` → `network_pipe_to_shell` + `hard_block`).
+- [x] Implement **redirection audit** (`>`, `>>`, `>|`, `&>`, `&>>`): allow `/dev/null` and `2>&1`; classify local writes as `MUTATING`; escalate sensitive paths (`/etc/`, `/usr/`, `/System/`, `~/.ssh`, `~/.zshrc`, `.git/hooks`, `.git/config`) to `DESTRUCTIVE`.
+- [x] Flag `$(...)` / backticks (`command_substitution`) and `<(...)` (`process_substitution`) as `DESTRUCTIVE`.
+- [x] Implement **recursive wrapper unwrapping** (max depth 4):
   - `sudo`, `doas`, `su`, `pkexec` → `privilege_escalation`, floor `DESTRUCTIVE`, unwrap inner command.
   - `env`, `nohup`, `time`, `nice`, `timeout`, `command`, `builtin` → skip flags/assigns, unwrap inner command.
   - `sh -c`, `bash -c`, `zsh -c` → re-parse static literal string; fail closed on dynamic `-c` scripts.
   - `xargs` and `find -exec` / `-execdir` / `-ok` → extract and classify inner command (`find -delete` → `DESTRUCTIVE`).
-- [ ] Normalize binary names (strip leading `\` and take `filepath.Base`) to defeat `/bin/rm` and `\rm`.
-- [ ] Implement subcommand & bundled-flag classification for `git`, `docker`, `podman`, `kubectl`, `sed -i`, `awk system()`, `curl`/`wget`, `rm` (`-rf`/`-fr`/`--recursive`/`--force`), `kill -9`, and code interpreters (`python3`, `node`, `ruby`, `perl`).
-- [ ] Enforce `--read-only` override: any non-`READ_ONLY` tier sets `BlockedInReadOnlyMode = true` and `ApprovalPolicy = PolicyHardBlock`.
+- [x] Normalize binary names (strip leading `\` and take `filepath.Base`) to defeat `/bin/rm` and `\rm`.
+- [x] Implement subcommand & bundled-flag classification for `git`, `docker`, `podman`, `kubectl`, `sed -i`, `awk system()`, `curl`/`wget`, `rm` (`-rf`/`-fr`/`--recursive`/`--force`), `kill -9`, and code interpreters (`python3`, `node`, `ruby`, `perl`).
+- [x] Enforce `--read-only` override: any non-`READ_ONLY` tier sets `BlockedInReadOnlyMode = true` and `ApprovalPolicy = PolicyHardBlock`.
 
 ### 3.2 Red-Team AST Test Suite (`internal/safety/ast_test.go`)
-- [ ] Write 60+ deterministic table-driven tests covering: read-only pipes, `/dev/null` & `2>&1`, mutating tools, destructive flags, path escapes, wrapper unwrapping, nested `sh -c`, sensitive redirects, substitutions, pipe-to-shell hard blocks, dynamic `$CMD`, `eval`, malformed syntax, and `:ro` mode enforcement.
+- [x] Write 60+ deterministic table-driven tests covering: read-only pipes, `/dev/null` & `2>&1`, mutating tools, destructive flags, path escapes, wrapper unwrapping, nested `sh -c`, sensitive redirects, substitutions, pipe-to-shell hard blocks, dynamic `$CMD`, `eval`, malformed syntax, and `:ro` mode enforcement.
 
 ### 3.3 Secret Redactor (`internal/redact/redact.go` & `redact_test.go`)
-- [ ] Implement compiled regex scrubbers for PEM private keys, AWS (`AKIA...`), GitHub (`gh[pousr]_...`), OpenAI/Anthropic (`sk-...`), Google (`AIza...`), JWTs, `Authorization: Bearer`, and Basic Auth URLs.
-- [ ] Implement Shannon entropy check (`H > 3.5`) on values assigned to `*KEY*`, `*SECRET*`, `*TOKEN*`, `*PASS*`, `*AUTH*`, `*CRED*`.
-- [ ] Add unit tests asserting 0% credential leakage.
+- [x] Implement compiled regex scrubbers for PEM private keys, AWS (`AKIA...`), GitHub (`gh[pousr]_...`), OpenAI/Anthropic (`sk-...`), Google (`AIza...`), JWTs, `Authorization: Bearer`, and Basic Auth URLs.
+- [x] Implement Shannon entropy check (`H > 3.5`) on values assigned to `*KEY*`, `*SECRET*`, `*TOKEN*`, `*PASS*`, `*AUTH*`, `*CRED*`.
+- [x] Add unit tests asserting 0% credential leakage.
 
 ### 3.4 Redacted Audit Logger (`internal/audit/logger.go`)
-- [ ] Create `~/.parry` (`0700`) and append-only `~/.parry/audit.jsonl` (`0600`).
-- [ ] Scrub `UserInput`, `Command`, and `RollbackHint` before writing JSONL entries.
+- [x] Create `~/.parry` (`0700`) and append-only `~/.parry/audit.jsonl` (`0600`).
+- [x] Scrub `UserInput`, `Command`, and `RollbackHint` before writing JSONL entries.
 
 - [ ] **Exit Gate 1:** `go test -race -v ./internal/safety ./internal/redact ./internal/audit` passes 100% in `<1 s`.
+  - All cases passed, including all 67 original AST cases and 70 additions. The default uncached run took 1.508 s, including the race detector's exit delay. The same uncached tests took 0.431 s with `GORACE=atexit_sleep_ms=0`. The cached command took 0.369 s. The timing requirement remains open for default uncached execution.
 
 ## 4. Stage 2 — Router, OS Kernel Sandbox & Hybrid Execution (`v0.1`)
 
 ### 4.1 Local Intent Router (`internal/router/router.go` & `router_test.go`)
-- [ ] Implement `<1 ms` priority cascade: `:` builtins → `?` forced AI → `!` forced shell → `find` English disambiguation → local paths (`./`, `/`, `~/`) → shell builtins → `exec.LookPath` → default `RouteAI`.
-- [ ] Unit test all routing branches and edge cases.
+- [x] Implement `<1 ms` priority cascade: `:` builtins → `?` forced AI → `!` forced shell → `find` English disambiguation → local paths (`./`, `/`, `~/`) → shell builtins → `exec.LookPath` → default `RouteAI`.
+- [x] Unit test all routing branches and edge cases.
 
 ### 4.2 OS Kernel Sandbox Connectors (`internal/sandbox/`)
-- [ ] Define `Backend` interface (`Name()`, `Probe(ctx)`, `WrapCommand(shell, cmd, cwd, policy)`).
-- [ ] Implement **`SandboxExecBackend` (macOS):** Real-spawn startup probe (`/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true`) + SBPL read-only profile `(version 1)(allow default)(deny file-write*)` (plus optional credential-path read deny).
-- [ ] Implement **`BubblewrapBackend` (Linux / WSL2):** Real-spawn probe (`bwrap --ro-bind / / -- /bin/true`) + `--ro-bind / / --dev /dev --proc /proc --die-with-parent --new-session`.
-- [ ] Implement **`NoopFallbackBackend`:** Reports sandbox unavailable and automatically disables `--auto-read`.
+- [x] Define `Backend` interface (`Name()`, `Probe(ctx)`, `WrapCommand(shell, cmd, cwd, policy)`).
+- [x] Implement **`SandboxExecBackend` (macOS):** Real-spawn startup probe (`/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true`) + SBPL read-only profile `(version 1)(allow default)(deny file-write*)` (plus optional credential-path read deny).
+- [x] Implement **`BubblewrapBackend` (Linux / WSL2):** Real-spawn probe (`bwrap --ro-bind / / -- /bin/true`) + `--ro-bind / / --dev /dev --proc /proc --die-with-parent --new-session`.
+- [x] Implement **`NoopFallbackBackend`:** Reports sandbox unavailable and automatically disables `--auto-read`.
 
 ### 4.3 Hybrid Executor & Signal Handling (`internal/exec/runner.go`)
-- [ ] **Bare `cd` fast-path:** Update `session.cwd` in-process (supporting `~`, relative paths, directory validation).
-- [ ] **Path A (Captured Subprocess):**
+- [x] **Bare `cd` fast-path:** Update `session.cwd` in-process (supporting `~`, relative paths, directory validation).
+- [x] **Path A (Captured Subprocess):**
   - Spawn with `syscall.SysProcAttr{Setpgid: true}` for dedicated process group isolation.
   - Wrap compound commands with temp-file `pwd` capture so `cd sub && git status` persists `cwd`.
   - Stream `stdout`/`stderr` live via `io.MultiWriter` into a thread-safe `16 KB` ring buffer per stream.
   - Catch `SIGINT` and forward to `-pgid`, escalating to `SIGTERM` (+2s) and `SIGKILL` (+4s); enforce configurable timeout (`exit_code = 124`).
-- [ ] **Path B (Raw TTY Handoff):** Detect `vim`, `nvim`, `nano`, `less`, `man`, `htop`, `top`, `ssh`, `tmux`, and `docker`/`kubectl` `-it`; attach directly to parent `stdin`/`stdout`/`stderr` while parent ignores `SIGINT`.
+- [x] **Path B (Raw TTY Handoff):** Detect `vim`, `nvim`, `nano`, `less`, `man`, `htop`, `top`, `ssh`, `tmux`, and `docker`/`kubectl` `-it`; attach directly to parent `stdin`/`stdout`/`stderr` while parent ignores `SIGINT`.
 
-- [ ] **Exit Gate 2:** Verify `cd` persistence, `Ctrl+C` on `sleep 30 | cat` returns to prompt with zero orphan processes, `vim` opens cleanly, and `:ro` blocks `python3 -c "open('x','w').write('1')"` at the kernel level.
+- [x] **Exit Gate 2:** Verify `cd` persistence, `Ctrl+C` on `sleep 30 | cat` returns to prompt with zero orphan processes, `vim` opens cleanly, and `:ro` blocks `python3 -c "open('x','w').write('1')"` at the kernel level.
+  - Verified on WSL2 Ubuntu in a terminal session. All three pipeline PIDs disappeared after Ctrl+C. Vim entered the alternate screen and restored the prompt. The REPL rejected Python before spawn. A separate Bubblewrap test denied the write with `EROFS` (errno 30), and the runner reported a read-only root mount.
+  - The uncached race suite passed with no skips. Stage 2 lint reported zero issues. macOS builds and argument tests passed, with native Seatbelt execution still unverified.
 
 ## 5. Stage 3 — GPU LLM Connectors, Planner & Auto-Diagnosis (`v0.1`)
 
 ### 5.1 Provider-Agnostic LLM Layer (`internal/llm/`)
-- [ ] Define `Connector` interface (`Name`, `PlanCommand`, `DiagnoseError`, `HealthCheck`).
-- [ ] Implement `CollectEnvContext` (~100 tokens: OS, `BSD`/`GNU` coreutils, `$SHELL`, `cwd`, mode, cached CLI booleans, last 5 scrubbed commands—never `os.environ`).
-- [ ] Define strict cross-provider JSON Schemas (`additionalProperties: false`, all fields required, nullable optionals) for `CommandPlan` and `ErrorDiagnosis`.
-- [ ] Implement **`ollama.go` (Default GPU Connector):** Native `/api/chat` passing full JSON Schema in `format` for token-level constrained decoding on Apple Metal / CUDA, plus OOM truncation detection.
-- [ ] Implement **`openai.go` (Cloud / OpenAI-Compatible Connector):** `response_format: { type: "json_schema", strict: true }` with `refusal` and `finish_reason == "length"` handling.
-- [ ] Harden `ErrorDiagnosis` system prompt with `<untrusted_terminal_output>` prompt-injection delimiters.
+- [x] Define `Connector` interface (`Name`, `PlanCommand`, `DiagnoseError`, `HealthCheck`).
+- [x] Implement `CollectEnvContext` (~100 tokens: OS, `BSD`/`GNU` coreutils, `$SHELL`, `cwd`, mode, cached CLI booleans, last 5 scrubbed commands—never `os.environ`).
+- [x] Define strict cross-provider JSON Schemas (`additionalProperties: false`, all fields required, nullable optionals) for `CommandPlan` and `ErrorDiagnosis`.
+- [x] Implement **`ollama.go` (Default GPU Connector):** Native `/api/chat` passing full JSON Schema in `format` for token-level constrained decoding on Apple Metal / CUDA, plus OOM truncation detection.
+- [x] Implement **`openai.go` (Cloud / OpenAI-Compatible Connector):** `response_format: { type: "json_schema", strict: true }` with `refusal` and `finish_reason == "length"` handling.
+- [x] Harden `ErrorDiagnosis` system prompt with `<untrusted_terminal_output>` prompt-injection delimiters.
 
 ### 5.2 CLI REPL Orchestrator (`cmd/parry/main.go`)
-- [ ] Wire startup sandbox probe, banner, prompt (`[RW]`/`[RO]`), and idle `SIGINT` guard.
-- [ ] Implement builtins: `:ro`, `:rw`, `:undo`, `:audit`, `:help`, `:quit`.
-- [ ] Implement single-phase and two-phase discovery flows (Phase 1 forced `READ_ONLY` + OS sandbox).
-- [ ] Render color-coded risk badges, token/flag breakdown tables, dry-run hints, and `[Y/n]` / `[y/N]` / `CONFIRM` prompts.
-- [ ] Implement bounded 2-retry **Auto-Diagnosis Loop** with mandatory `safety.Analyze` re-validation on every suggested fix.
+- [x] Wire startup sandbox probe, banner, prompt (`[RW]`/`[RO]`), and idle `SIGINT` guard.
+- [x] Implement builtins: `:ro`, `:rw`, `:undo`, `:audit`, `:help`, `:quit`.
+- [x] Implement single-phase and two-phase discovery flows (Phase 1 forced `READ_ONLY` + OS sandbox).
+- [x] Render color-coded risk badges, token/flag breakdown tables, dry-run hints, and `[Y/n]` / `[y/N]` / `CONFIRM` prompts.
+- [x] Implement bounded 2-retry **Auto-Diagnosis Loop** with mandatory `safety.Analyze` re-validation on every suggested fix.
 
-- [ ] **Exit Gate 3:** Run full end-to-end tests: (1) normal `git status`, (2) *"find all containers using over 1GB of RAM and stop them"*, (3) `sed -i` BSD error auto-diagnosis, (4) `curl ... | sh` hard block, (5) `:undo` rollback.
+- [x] **Exit Gate 3:** Run full end-to-end tests: (1) normal `git status`, (2) *"find all containers using over 1GB of RAM and stop them"*, (3) `sed -i` BSD error auto-diagnosis, (4) `curl ... | sh` hard block, (5) `:undo` rollback.
+
+Verified on WSL2 Ubuntu with 305 race-enabled tests and subtests, zero skips, zero lint issues and no known vulnerabilities reported. The static binary measured 7,155,874 bytes. Live local Ollama exercised empty Docker discovery, a preview with sample rows (stop declined) and a confirmed GNU sed fix. A temporary repository covered raw shell, the hard block, suggest-only mode and rollback.
 
 ## 6. Stage 4 — `v0.2` Interactive TUI, Persistent PTY & Multi-Connector Upgrade
 

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -37,7 +38,28 @@ func NewDefaultLogger() (*Logger, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("audit directory must be a real directory")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, err
+	}
 	return &Logger{Path: filepath.Join(dir, "audit.jsonl")}, nil
+}
+
+func scrubList(items []string) []string {
+	if items == nil {
+		return nil
+	}
+	clean := make([]string, len(items))
+	for i, value := range items {
+		clean[i] = redact.Scrub(value)
+	}
+	return clean
 }
 
 // Log scrubs secrets and appends an audit entry.
@@ -51,16 +73,23 @@ func (l *Logger) Log(e Entry) error {
 	e.UserInput = redact.Scrub(e.UserInput)
 	e.Command = redact.Scrub(e.Command)
 	e.RollbackHint = redact.Scrub(e.RollbackHint)
+	e.Route = redact.Scrub(e.Route)
+	// Reasons and binary names can include user-controlled words. Copy the
+	// slices so logging never alters the caller's safety verdict.
+	e.Verdict.ParsedBinaries = scrubList(e.Verdict.ParsedBinaries)
+	e.Verdict.Reasons = scrubList(e.Verdict.Reasons)
+	e.Verdict.DetectedHazards = scrubList(e.Verdict.DetectedHazards)
 
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(l.Path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := openAuditFile(l.Path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = f.Write(append(line, '\n'))
-	return err
+	if err = f.Chmod(0o600); err == nil {
+		_, err = f.Write(append(line, '\n'))
+	}
+	return errors.Join(err, f.Close())
 }

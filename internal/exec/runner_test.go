@@ -1,0 +1,299 @@
+//go:build unix
+
+package exec
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestCDPersistence(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("TMPDIR", root)
+	for _, name := range []string{"sub", "two words", "space "} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cmd, from, want string
+		code            int
+	}{
+		{"cd", "sub", "", 0},
+		{"cd ~", "sub", "", 0},
+		{"cd ~/sub", "", "sub", 0},
+		{"cd ..", "sub", "", 0},
+		{"cd sub", "", "sub", 0},
+		{"cd 'two words'", "", "two words", 0},
+		{"cd 'space '", "", "space ", 0},
+		{"cd missing", "sub", "sub", 1},
+		{"cd file", "", "", 1},
+		{"cd two words", "", "", 1},
+		{"c'd' sub && pwd", "", "sub", 0},
+		{"cd sub && pwd", "", "sub", 0},
+		{"cd sub && false", "", "sub", 1},
+		{"cd sub; pwd # comment", "", "sub", 0},
+		{"cd sub\npwd", "", "sub", 0},
+		{"(cd sub); pwd", "", "", 0},
+		{"cd sub && exit 7", "", "sub", 7},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			start, want := filepath.Join(root, tc.from), filepath.Join(root, tc.want)
+			got := Run(context.Background(), tc.cmd, start, false, 3*time.Second)
+			if got.ExitCode != tc.code || got.NewCWD != want {
+				t.Fatalf("result %+v, want %s status %d", got, want, tc.code)
+			}
+			if strings.Contains(tc.cmd, "pwd") && got.Stdout != want+"\n" {
+				t.Errorf("stdout: %q", got.Stdout)
+			}
+			next := Run(context.Background(), "pwd", got.NewCWD, false, 3*time.Second)
+			if next.ExitCode != 0 || next.Stdout != want+"\n" {
+				t.Fatalf("subsequent pwd: %+v", next)
+			}
+		})
+	}
+	if after, err := os.Getwd(); err != nil || after != parent {
+		t.Fatal("wrapper changed process cwd")
+	}
+	if files, err := filepath.Glob(filepath.Join(root, "parry_cwd_*")); err != nil || len(files) > 0 {
+		t.Fatalf("cwd file leak: %v", files)
+	}
+}
+
+func TestBoundedBuffer(t *testing.T) {
+	const size = 16 * 1024
+	b := &boundedBuffer{max: size}
+	var full bytes.Buffer
+	for _, n := range []int{0, 1, 4096, size - 2, 7, size, size*100 + 17, 735, 10000} {
+		p := bytes.Repeat([]byte{byte(n)}, n)
+		full.Write(p)
+		if written, err := b.Write(p); err != nil || written != n {
+			t.Fatalf("write: %d %v", written, err)
+		}
+		want := full.Bytes()[max(0, full.Len()-size):]
+		if b.String() != string(want) || cap(b.data) > size {
+			t.Fatalf("incorrect tail or capacity after %d bytes", n)
+		}
+	}
+}
+
+func TestConcurrentBuffer(t *testing.T) {
+	b := &boundedBuffer{max: maxCaptureBytes}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				if _, err := b.Write(bytes.Repeat([]byte("x"), 128)); err != nil {
+					t.Error(err)
+				}
+				if len(b.String()) > maxCaptureBytes {
+					t.Error("oversized snapshot")
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if len(b.String()) != maxCaptureBytes {
+		t.Fatal("missing tail")
+	}
+}
+
+type byteCount int
+
+func (n *byteCount) Write(p []byte) (int, error) { *n += byteCount(len(p)); return len(p), nil }
+
+func TestLargeStreams(t *testing.T) {
+	const script = "head -c 2097152 /dev/zero; printf OUT; head -c 3145728 /dev/zero >&2; printf ERR >&2"
+	c := exec.Command("/bin/sh", "-c", script)
+	var out, errOut byteCount
+	res := runCaptured(context.Background(), c, &out, &errOut)
+	if res.ExitCode != 0 || out != 2097155 || errOut != 3145731 {
+		t.Fatalf("status %d; streamed %d %d", res.ExitCode, out, errOut)
+	}
+	if res.Stdout != strings.Repeat("\x00", 16381)+"OUT" || res.Stderr != strings.Repeat("\x00", 16381)+"ERR" {
+		t.Fatal("wrong stream tails")
+	}
+}
+
+func TestInteractiveDetection(t *testing.T) {
+	for _, s := range []string{"vim", "nvim foo", "/bin/vi", "nano", "less", "man ls", "htop", "top", "ssh host", "tmux", "docker exec -it c sh", "kubectl exec -ti p -- sh", "docker exec -i -t c sh", "kubectl exec --stdin --tty p"} {
+		if !isInteractive(s) {
+			t.Errorf("missing TTY: %s", s)
+		}
+	}
+	for _, s := range []string{"", "echo vim", "docker ps", "docker exec -i c cat", "kubectl exec pod -- echo -it", "docker logs --timestamps c"} {
+		if isInteractive(s) {
+			t.Errorf("unexpected TTY: %s", s)
+		}
+	}
+}
+
+func TestReadOnlyRun(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	dir := t.TempDir()
+	for _, cmd := range []string{"echo hi > out", "python3 -c \"open('out','w').write('x')\"", "vim out"} {
+		res := Run(context.Background(), cmd, dir, true, time.Second)
+		if res.ExitCode != 126 {
+			t.Fatalf("expected AST denial for %q, got %+v", cmd, res)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "out")); !os.IsNotExist(err) {
+		t.Fatal("write escaped")
+	}
+	if res := Run(context.Background(), "echo ok", dir, true, 3*time.Second); res.ExitCode != 0 || res.Stdout != "ok\n" {
+		t.Fatalf("read: %+v", res)
+	}
+}
+
+func TestRunnerUsesReadOnlyMount(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux mount information")
+	}
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("bubblewrap not installed")
+	}
+	if name, ok := SandboxAvailable(); !ok {
+		t.Fatalf("real-spawn probe failed: %s", name)
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	// Read mount flags from the shell launched by Run, independently of
+	// the backend's own write test. Never dump the complete mount table.
+	const check = "awk '$2 == \"/\" {print substr($4,1,2)}' /proc/self/mounts"
+	res := Run(context.Background(), check, t.TempDir(), true, 3*time.Second)
+	if res.ExitCode != 0 || res.Stdout != "ro\n" {
+		t.Fatalf("expected a read-only root: %+v", res)
+	}
+}
+
+func TestLaunchFailurePreservesDirectory(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SHELL", filepath.Join(dir, "missing-shell"))
+	for _, cmd := range []string{"pwd", "vim"} {
+		res := Run(context.Background(), cmd, dir, false, 0)
+		if res.ExitCode != 127 || res.Stderr == "" || res.NewCWD != dir {
+			t.Fatalf("launch %q: %+v", cmd, res)
+		}
+	}
+}
+
+func TestCanceledBeforeLaunch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dir := t.TempDir()
+	got := Run(ctx, "touch out", dir, false, 0)
+	if !got.Canceled || got.ExitCode != 130 || got.TimedOut {
+		t.Fatalf("cancellation: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "out")); !os.IsNotExist(err) {
+		t.Fatal("command ran")
+	}
+}
+
+func TestTimeout(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	res := Run(context.Background(), "sleep 30 | cat", t.TempDir(), false, 150*time.Millisecond)
+	if res.ExitCode != 124 || !res.TimedOut || res.Canceled {
+		t.Fatalf("timeout: %+v", res)
+	}
+}
+
+func waitPID(t *testing.T, path string) int {
+	t.Helper()
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
+				return pid
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("missing child pid: %s", path)
+	return 0
+}
+
+func TestInterruptWholePipeline(t *testing.T) {
+	// Each stage records its PID before replacing itself with the real tool.
+	dir := t.TempDir()
+	c := exec.Command("/bin/sh", "-c", "echo $$ > leader; sh -c 'echo $$ > left; exec sleep 30' | sh -c 'echo $$ > right; exec cat'")
+	c.Dir = dir
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan Result, 1)
+	go func() { done <- runCaptured(ctx, c, io.Discard, io.Discard) }()
+	leader := waitPID(t, filepath.Join(dir, "leader"))
+	pids := []int{leader, waitPID(t, filepath.Join(dir, "left")), waitPID(t, filepath.Join(dir, "right"))}
+	for _, pid := range pids {
+		if group, err := syscall.Getpgid(pid); err != nil || group != leader || group == syscall.Getpgrp() {
+			t.Fatalf("pid %d: group=%d leader=%d err=%v", pid, group, leader, err)
+		}
+	}
+	// The wrapper receives Ctrl+C, not the private child group.
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-done:
+		if result.ExitCode != 130 || !result.Canceled || result.TimedOut {
+			t.Fatalf("interrupt: %+v", result)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("interrupt did not return")
+	}
+	for _, pid := range pids {
+		if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("surviving process %d: %v", pid, err)
+		}
+	}
+	t.Logf("reaped pipeline leader and stages %v", pids)
+}
+
+func TestEscalationAfterLeaderExit(t *testing.T) {
+	dir := t.TempDir()
+	c := exec.Command("/bin/sh", "-c", "sh -c 'trap \"\" INT TERM; echo $$ > stubborn; exec sleep 30' >/dev/null 2>&1 & wait")
+	c.Dir = dir
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Result, 1)
+	go func() { done <- runCaptured(ctx, c, io.Discard, io.Discard) }()
+	pid := waitPID(t, filepath.Join(dir, "stubborn"))
+	start := time.Now()
+	cancel()
+	select {
+	case result := <-done:
+		if !result.Canceled || result.ExitCode != 130 || time.Since(start) < 4*time.Second {
+			t.Fatalf("early or incorrect termination: %+v", result)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("group not killed")
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("surviving descendant %d: %v", pid, err)
+	}
+}

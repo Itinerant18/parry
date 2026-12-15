@@ -1,7 +1,6 @@
 package exec
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,14 +9,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-)
 
-const maxCaptureBytes = 16 * 1024 // 16 KB ring cap for auto-diagnosis
+	"github.com/user/parry/internal/safety"
+	"github.com/user/parry/internal/sandbox"
+)
 
 // Result captures execution status, updated working directory, and bounded streams.
 type Result struct {
@@ -29,89 +28,182 @@ type Result struct {
 	Canceled bool
 }
 
-var interactiveBinaries = map[string]bool{
-	"vim": true, "nvim": true, "vi": true, "nano": true, "less": true,
-	"more": true, "man": true, "htop": true, "top": true, "ssh": true,
-	"tmux": true, "screen": true,
-}
+// The startup banner, mode switches and command launches share one probe.
+// Automatic execution stays off in v0.1 even if the probe succeeds.
+var sessionSandbox = sync.OnceValue(func() sandbox.Selection {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return sandbox.Startup(ctx, false)
+})
 
-// SandboxAvailable reports whether a kernel-level read-only sandbox is present.
 func SandboxAvailable() (string, bool) {
-	if runtime.GOOS == "darwin" {
-		if _, err := os.Stat("/usr/bin/sandbox-exec"); err == nil {
-			return "macOS sandbox-exec", true
-		}
-	}
-	if runtime.GOOS == "linux" {
-		if _, err := exec.LookPath("bwrap"); err == nil {
-			return "Linux bubblewrap", true
-		}
-	}
-	return "", false
+	s := sessionSandbox()
+	return s.Backend.Name(), s.Available
 }
 
-// Run executes a shell command using Path B (TTY handoff) for interactive tools
-// or Path A (captured subprocess with process-group SIGINT forwarding & optional OS sandbox).
-func Run(ctx context.Context, command string, cwd string, readOnlySandbox bool, timeout time.Duration) Result {
-	trimmed := strings.TrimSpace(command)
-	if trimmed == "" {
-		return Result{ExitCode: 0, NewCWD: cwd}
+func Run(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration) Result {
+	if strings.TrimSpace(command) == "" {
+		return Result{NewCWD: cwd}
 	}
-
-	// Fast-path bare `cd <dir>` directly in-process.
-	if newDir, handled, err := tryBuiltinCD(trimmed, cwd); handled {
+	if ctx.Err() != nil {
+		return interrupted(cwd, ctx.Err())
+	}
+	// The REPL handles approval. Enforce absolute denials here too, including
+	// for callers using the AST-only fallback or a direct TTY handoff.
+	verdict := safety.Analyze(command, readOnly)
+	if verdict.ApprovalPolicy == safety.PolicyHardBlock {
+		return failure(cwd, 126, errors.New("blocked by safety policy"))
+	}
+	if dir, handled, err := tryBuiltinCD(command, cwd); handled {
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err.Error())
-			return Result{ExitCode: 1, Stderr: err.Error(), NewCWD: cwd}
+			return failure(cwd, 1, err)
 		}
-		return Result{ExitCode: 0, NewCWD: newDir}
+		return Result{NewCWD: dir}
 	}
 
-	if isInteractive(trimmed) {
-		return runInteractiveTTY(trimmed, cwd)
+	var backend sandbox.Backend = sandbox.NoopFallbackBackend{}
+	if readOnly {
+		backend = sessionSandbox().Backend
+	}
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	policy := sandbox.Policy{ReadOnly: readOnly}
+	if isInteractive(command) {
+		return runInteractiveTTY(backend.WrapCommand(shell, command, cwd, policy))
 	}
 
-	return runCaptured(ctx, trimmed, cwd, readOnlySandbox, timeout)
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	var dirFile *os.File
+	changesDir := slices.ContainsFunc(verdict.ParsedBinaries, func(bin string) bool {
+		return bin == "cd" || bin == "pushd" || bin == "popd"
+	})
+	if !readOnly && changesDir {
+		var err error
+		dirFile, err = cwdCapture()
+		if err != nil {
+			return failure(cwd, 1, err)
+		}
+		// A fixed trap avoids shell interpolation of the temporary filename
+		// or user input and preserves the status of the original command.
+		command = "trap 'command pwd -P >&3' EXIT\n" + command
+	}
+	c := backend.WrapCommand(shell, command, cwd, policy)
+	if dirFile != nil {
+		c.ExtraFiles = []*os.File{dirFile}
+	}
+	res := runCaptured(ctx, c, os.Stdout, os.Stderr)
+	if dirFile != nil {
+		if !res.Canceled && !res.TimedOut {
+			res.NewCWD = capturedDir(dirFile, cwd)
+		}
+		if err := dirFile.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "parry: closing cwd capture:", err)
+		}
+	}
+	return res
 }
 
-func tryBuiltinCD(cmd string, cwd string) (string, bool, error) {
-	if strings.ContainsAny(cmd, ";&|<>`$") {
+func failure(cwd string, code int, err error) Result {
+	fmt.Fprintln(os.Stderr, err)
+	return Result{ExitCode: code, Stderr: err.Error(), NewCWD: cwd}
+}
+
+func interrupted(cwd string, err error) Result {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return Result{NewCWD: cwd, TimedOut: true, ExitCode: 124}
+	}
+	return Result{NewCWD: cwd, Canceled: true, ExitCode: 130}
+}
+
+// Only handle unambiguous literal paths here. Quoting, expansions, options
+// and compound statements are left to the shell with cwd capture.
+func tryBuiltinCD(cmd, cwd string) (string, bool, error) {
+	if strings.ContainsAny(cmd, ";&|<>\x60$\\\"'\n*?[]{}()#") {
 		return cwd, false, nil
 	}
 	fields := strings.Fields(cmd)
 	if len(fields) == 0 || fields[0] != "cd" {
 		return cwd, false, nil
 	}
-	var target string
-	if len(fields) == 1 || fields[1] == "~" {
+	if len(fields) > 2 && !strings.HasPrefix(fields[1], "-") {
+		return cwd, true, errors.New("cd: too many arguments")
+	}
+	if len(fields) > 2 {
+		return cwd, false, nil
+	}
+	target := "~"
+	if len(fields) == 2 {
+		target = fields[1]
+	}
+	if strings.HasPrefix(target, "-") {
+		return cwd, false, nil
+	}
+	if target == "~" || strings.HasPrefix(target, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return cwd, true, err
 		}
-		target = home
-	} else {
-		target = fields[1]
-		if strings.HasPrefix(target, "~/") {
-			if home, err := os.UserHomeDir(); err == nil {
-				target = filepath.Join(home, target[2:])
-			}
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(cwd, target)
-		}
+		target = filepath.Join(home, strings.TrimPrefix(target, "~"))
+	} else if strings.HasPrefix(target, "~") {
+		return cwd, false, nil
 	}
-	info, err := os.Stat(target)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(cwd, target)
+	}
+	dir, err := filepath.Abs(target)
+	if err != nil {
+		return cwd, true, err
+	}
+	info, err := os.Stat(dir)
 	if err != nil {
 		return cwd, true, fmt.Errorf("cd: %w", err)
 	}
 	if !info.IsDir() {
 		return cwd, true, fmt.Errorf("cd: not a directory: %s", target)
 	}
-	abs, err := filepath.Abs(target)
+	return dir, true, nil
+}
+
+// Unlink immediately so cleanup does not depend on the shell's exit path.
+func cwdCapture() (*os.File, error) {
+	f, err := os.CreateTemp("", "parry_cwd_*")
 	if err != nil {
-		return target, true, nil
+		return nil, err
 	}
-	return abs, true, nil
+	if err = os.Remove(f.Name()); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+func capturedDir(f *os.File, fallback string) string {
+	// fd 3 is accessible to the child. Never trust arbitrary contents or size.
+	var buf [4097]byte
+	n, err := f.ReadAt(buf[:], 0)
+	if err != io.EOF || n == 0 || buf[n-1] != '\n' {
+		return fallback
+	}
+	dir := string(buf[:n-1])
+	if !filepath.IsAbs(dir) {
+		return fallback
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return fallback
+	}
+	return dir
+}
+
+var interactiveBinaries = map[string]bool{
+	"vim": true, "nvim": true, "vi": true, "nano": true, "less": true,
+	"more": true, "man": true, "htop": true, "top": true, "ssh": true,
+	"tmux": true, "screen": true,
 }
 
 func isInteractive(cmd string) bool {
@@ -123,191 +215,71 @@ func isInteractive(cmd string) bool {
 	if interactiveBinaries[base] {
 		return true
 	}
-	if (base == "docker" || base == "kubectl") && strings.Contains(cmd, " -it ") {
-		return true
+	if base != "docker" && base != "kubectl" {
+		return false
 	}
-	return false
+	var interactive, tty bool
+	for _, arg := range fields[1:] {
+		switch {
+		case arg == "--":
+			return interactive && tty
+		case arg == "--interactive" || arg == "--stdin":
+			interactive = true
+		case arg == "--tty":
+			tty = true
+		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--"):
+			interactive = interactive || strings.Contains(arg, "i")
+			tty = tty || strings.Contains(arg, "t")
+		}
+	}
+	return interactive && tty
 }
 
-func runInteractiveTTY(command string, cwd string) Result {
-	shell := userShell()
-	c := exec.Command(shell, "-c", command)
-	c.Dir = cwd
-	c.Stdin = os.Stdin
-	c.Stdout = os.Stdout
-	c.Stderr = os.Stderr
-
-	// Ignore SIGINT in parent while interactive child owns the TTY.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT)
-	defer signal.Stop(sigCh)
-
+func runInteractiveTTY(c *exec.Cmd) Result {
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// Keep the child in the terminal foreground group and let it handle
+	// Ctrl+C natively. Notify avoids inheriting SIG_IGN across exec.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
 	err := c.Run()
-	return Result{ExitCode: exitCodeFromErr(err), NewCWD: cwd}
+	if err != nil && c.ProcessState == nil {
+		return failure(c.Dir, 127, err)
+	}
+	code := exitCodeFromErr(err)
+	return Result{ExitCode: code, NewCWD: c.Dir, Canceled: code == 130}
 }
 
-func runCaptured(parentCtx context.Context, command string, cwd string, readOnlySandbox bool, timeout time.Duration) Result {
-	ctx := parentCtx
-	var cancel context.CancelFunc
-	if timeout > 0 {
-		ctx, cancel = context.WithTimeout(parentCtx, timeout)
-		defer cancel()
+func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Result {
+	if ctx.Err() != nil {
+		return interrupted(c.Dir, ctx.Err())
 	}
-
-	// Track cwd changes in compound commands (e.g., `cd sub && ls`) when not in OS read-only sandbox.
-	cwdFile := ""
-	wrappedCmd := command
-	if !readOnlySandbox {
-		if tmp, err := os.CreateTemp("", "parry_cwd_*"); err == nil {
-			cwdFile = tmp.Name()
-			_ = tmp.Close()
-			defer os.Remove(cwdFile)
-			wrappedCmd = fmt.Sprintf("{ %s; }; __parry_rc=$?; pwd > %q; exit $__parry_rc", command, cwdFile)
-		}
-	}
-
-	c := buildCommand(wrappedCmd, readOnlySandbox)
-	c.Dir = cwd
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-
-	stdoutBuf := &boundedBuffer{max: maxCaptureBytes}
-	stderrBuf := &boundedBuffer{max: maxCaptureBytes}
-	c.Stdout = io.MultiWriter(os.Stdout, stdoutBuf)
-	c.Stderr = io.MultiWriter(os.Stderr, stderrBuf)
-
+	out, errOut := &boundedBuffer{max: maxCaptureBytes}, &boundedBuffer{max: maxCaptureBytes}
+	c.Stdout = io.MultiWriter(stdout, out)
+	c.Stderr = io.MultiWriter(stderr, errOut)
+	prepareProcessGroup(c)
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
 	if err := c.Start(); err != nil {
-		return Result{ExitCode: 127, Stderr: err.Error(), NewCWD: cwd}
+		return failure(c.Dir, 127, err)
 	}
-
-	pgid := c.Process.Pid
-	done := make(chan error, 1)
-	go func() {
-		done <- c.Wait()
-	}()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT)
-	defer signal.Stop(sigCh)
-
-	var runErr error
-	timedOut := false
-	canceled := false
-
+	done := make(chan int, 1)
+	go func() { done <- exitCodeFromErr(c.Wait()) }()
+	res := Result{NewCWD: c.Dir}
 	select {
-	case runErr = <-done:
-	case <-sigCh:
-		canceled = true
-		terminateProcessGroup(pgid)
-		runErr = <-done
+	case code := <-done:
+		res.ExitCode = code
+		res.Canceled = code == 130
+	case <-interrupts:
+		res = interrupted(c.Dir, context.Canceled)
+		terminateProcessGroup(c.Process.Pid)
+		<-done // Always reap. The interrupt determines the reported status.
 	case <-ctx.Done():
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			timedOut = true
-		} else {
-			canceled = true
-		}
-		terminateProcessGroup(pgid)
-		runErr = <-done
+		res = interrupted(c.Dir, ctx.Err())
+		terminateProcessGroup(c.Process.Pid)
+		<-done
 	}
-
-	newCWD := cwd
-	if cwdFile != "" {
-		if data, err := os.ReadFile(cwdFile); err == nil {
-			if p := strings.TrimSpace(string(data)); p != "" {
-				newCWD = p
-			}
-		}
-	}
-
-	code := exitCodeFromErr(runErr)
-	if timedOut {
-		code = 124
-	} else if canceled && code == 0 {
-		code = 130
-	}
-
-	return Result{
-		ExitCode: code,
-		Stdout:   stdoutBuf.String(),
-		Stderr:   stderrBuf.String(),
-		NewCWD:   newCWD,
-		TimedOut: timedOut,
-		Canceled: canceled,
-	}
-}
-
-func buildCommand(shellCmd string, readOnlySandbox bool) *exec.Cmd {
-	shell := userShell()
-	if readOnlySandbox {
-		if runtime.GOOS == "darwin" {
-			if _, err := os.Stat("/usr/bin/sandbox-exec"); err == nil {
-				profile := "(version 1)(allow default)(deny file-write*)"
-				return exec.Command("/usr/bin/sandbox-exec", "-p", profile, shell, "-c", shellCmd)
-			}
-		}
-		if runtime.GOOS == "linux" {
-			if bwrap, err := exec.LookPath("bwrap"); err == nil {
-				return exec.Command(bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", shell, "-c", shellCmd)
-			}
-		}
-	}
-	return exec.Command(shell, "-c", shellCmd)
-}
-
-func terminateProcessGroup(pgid int) {
-	_ = syscall.Kill(-pgid, syscall.SIGINT)
-	time.AfterFunc(2*time.Second, func() {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	})
-	time.AfterFunc(4*time.Second, func() {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-	})
-}
-
-func userShell() string {
-	if s := os.Getenv("SHELL"); s != "" {
-		return s
-	}
-	return "/bin/sh"
-}
-
-func exitCodeFromErr(err error) int {
-	if err == nil {
-		return 0
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode()
-	}
-	return 1
-}
-
-type boundedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	max int
-}
-
-func (b *boundedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := len(p)
-	if b.buf.Len()+n > b.max {
-		excess := b.buf.Len() + n - b.max
-		if excess >= b.buf.Len() {
-			b.buf.Reset()
-			if n > b.max {
-				p = p[n-b.max:]
-			}
-		} else {
-			b.buf.Next(excess)
-		}
-	}
-	_, _ = b.buf.Write(p)
-	return n, nil
-}
-
-func (b *boundedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+	res.Stdout, res.Stderr = out.String(), errOut.String()
+	return res
 }

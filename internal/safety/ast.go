@@ -3,6 +3,8 @@ package safety
 import (
 	"bytes"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -54,6 +56,9 @@ type SafetyVerdict struct {
 }
 
 var (
+	awkSystem = regexp.MustCompile(`\bsystem\s*\(`)
+	sedWrite  = regexp.MustCompile(`(^|[;\n[:space:]])[we]([[:space:]]|$)|[/|][0-9igp]*[we]`)
+
 	readOnlyBinaries = map[string]bool{
 		"ls": true, "ll": true, "la": true, "cat": true, "head": true, "tail": true,
 		"less": true, "more": true, "grep": true, "egrep": true, "fgrep": true, "rg": true,
@@ -111,20 +116,22 @@ var (
 
 	sensitivePathPrefixes = []string{
 		"/etc/", "/usr/", "/bin/", "/sbin/", "/System/", "/Library/", "/boot/", "/dev/",
-		"~/.ssh", ".ssh/", "~/.zshrc", "~/.bashrc", "~/.bash_profile", "~/.aws",
+		".ssh", ".zshrc", ".bashrc", ".bash_profile", ".aws",
 		".git/hooks", ".git/config",
 	}
 )
 
 type analyzer struct {
-	tier       RiskTier
-	hardBlock  bool
-	binaries   []string
-	binarySeen map[string]bool
-	hazards    []string
-	hazardSeen map[string]bool
-	reasons    []string
-	reasonSeen map[string]bool
+	// Count occurrences, even when the same binary appeared in a previous pipeline.
+	sources, interpreters int
+	tier                  RiskTier
+	hardBlock             bool
+	binaries              []string
+	binarySeen            map[string]bool
+	hazards               []string
+	hazardSeen            map[string]bool
+	reasons               []string
+	reasonSeen            map[string]bool
 }
 
 func newAnalyzer() *analyzer {
@@ -144,6 +151,12 @@ func (a *analyzer) escalate(t RiskTier, reason string) {
 }
 
 func (a *analyzer) addBinary(b string) {
+	if networkFetchers[b] || b == "base64" {
+		a.sources++
+	}
+	if shellInterpreters[b] || codeInterpreters[b] {
+		a.interpreters++
+	}
 	if b == "" || a.binarySeen[b] {
 		return
 	}
@@ -193,15 +206,33 @@ func (a *analyzer) parseAndWalk(cmd string, depth int) {
 		return
 	}
 
-	syntax.Walk(file, func(node syntax.Node) bool {
+	a.walk(file, depth)
+}
+
+func (a *analyzer) walk(root syntax.Node, depth int) {
+	syntax.Walk(root, func(node syntax.Node) bool {
 		if node == nil {
 			return false
 		}
 		switch n := node.(type) {
 		case *syntax.BinaryCmd:
 			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
-				a.checkPipeToShell(n)
+				// Use the same recursive classification for wrapped and direct
+				// commands. Each subtree is visited only once.
+				before := a.sources
+				a.walk(n.X, depth)
+				hasSource := a.sources > before
+				sinks := a.interpreters
+				a.walk(n.Y, depth)
+				if hasSource && a.interpreters > sinks {
+					a.addHazard("network_pipe_to_shell")
+					a.hardBlock = true
+					a.escalate(RiskDestructive, "Piping network or encoded output to an interpreter is hard-blocked")
+				}
+				return false
 			}
+		case *syntax.CoprocClause, *syntax.FuncDecl, *syntax.LetClause, *syntax.ArithmCmd:
+			a.escalate(RiskUnknownEscalated, "Unsupported shell construct")
 		case *syntax.Redirect:
 			a.inspectRedirect(n)
 		case *syntax.CmdSubst:
@@ -217,46 +248,6 @@ func (a *analyzer) parseAndWalk(cmd string, depth int) {
 	})
 }
 
-func (a *analyzer) checkPipeToShell(bin *syntax.BinaryCmd) {
-	leftBins := extractStmtBinaries(bin.X)
-	rightBins := extractStmtBinaries(bin.Y)
-
-	hasNetOrDecode := false
-	for _, lb := range leftBins {
-		if networkFetchers[lb] || lb == "base64" {
-			hasNetOrDecode = true
-			break
-		}
-	}
-	if !hasNetOrDecode {
-		return
-	}
-	for _, rb := range rightBins {
-		if shellInterpreters[rb] || codeInterpreters[rb] {
-			a.addHazard("network_pipe_to_shell")
-			a.hardBlock = true
-			a.escalate(RiskDestructive, "Piping network or encoded output directly into "+rb+" is hard-blocked")
-			return
-		}
-	}
-}
-
-func extractStmtBinaries(stmt *syntax.Stmt) []string {
-	if stmt == nil {
-		return nil
-	}
-	var out []string
-	syntax.Walk(stmt, func(node syntax.Node) bool {
-		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
-			if lit := wordLiteral(call.Args[0]); lit != "" {
-				out = append(out, normalizeBinary(lit))
-			}
-		}
-		return true
-	})
-	return out
-}
-
 func (a *analyzer) inspectRedirect(r *syntax.Redirect) {
 	switch r.Op {
 	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
@@ -267,14 +258,19 @@ func (a *analyzer) inspectRedirect(r *syntax.Redirect) {
 		return
 	case syntax.DplOut:
 		// Allow fd-to-fd merges like 2>&1.
-		target := wordText(r.Word)
+		target := wordLiteral(r.Word)
 		if target == "1" || target == "2" || target == "&1" || target == "&2" {
 			return
 		}
 	}
 
 	// Output redirections: >, >>, >|, &>, &>>, <>
-	target := wordText(r.Word)
+	target := wordLiteral(r.Word)
+	if target == "" {
+		a.addHazard("file_redirect")
+		a.escalate(RiskUnknownEscalated, "Output redirection target cannot be resolved statically")
+		return
+	}
 	if target == "/dev/null" {
 		return
 	}
@@ -295,14 +291,22 @@ func (a *analyzer) inspectCallExpr(call *syntax.CallExpr, depth int) {
 	rawArgs := make([]string, len(call.Args))
 	rawLits := make([]string, len(call.Args))
 	for i, w := range call.Args {
-		rawArgs[i] = wordText(w)
 		rawLits[i] = wordLiteral(w)
+		rawArgs[i] = rawLits[i]
+		if rawArgs[i] == "" {
+			rawArgs[i] = wordText(w)
+		}
 	}
 
 	a.classifyCommandTokens(rawArgs, rawLits, depth)
 }
 
 func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int) {
+	if depth > 4 {
+		a.addHazard("parse_error")
+		a.escalate(RiskUnknownEscalated, "Wrapper nesting exceeded max depth")
+		return
+	}
 	if len(args) == 0 {
 		return
 	}
@@ -316,6 +320,9 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 
 	bin := normalizeBinary(lits[0])
 	a.addBinary(bin)
+	if strings.Contains(lits[0], "/") && !trustedBinaryPath(lits[0]) && !destructiveBinaries[bin] {
+		a.escalate(RiskUnknownEscalated, "Executable outside standard binary directories")
+	}
 	restArgs := args[1:]
 	restLits := lits[1:]
 
@@ -331,6 +338,15 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		a.addHazard("privilege_escalation")
 		a.addHazard("wrapper_unwrap")
 		a.escalate(RiskDestructive, "Privilege escalation via "+bin)
+		if bin == "su" {
+			for i, arg := range restArgs {
+				if arg == "-c" || arg == "--command" {
+					a.inspectScript(restLits, i+1, depth)
+					return
+				}
+			}
+			return // A username is not an executable.
+		}
 		idx := skipFlagsAndAssigns(restArgs, bin)
 		if idx < len(restArgs) {
 			a.classifyCommandTokens(restArgs[idx:], restLits[idx:], depth+1)
@@ -342,6 +358,15 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	if transparentWrappers[bin] {
 		a.addHazard("wrapper_unwrap")
 		idx := skipFlagsAndAssigns(restArgs, bin)
+		if bin == "env" {
+			for _, arg := range restArgs[:idx] {
+				if strings.HasPrefix(arg, "-S") || strings.HasPrefix(arg, "--split-string") {
+					a.escalate(RiskUnknownEscalated, "env split-string can construct another command")
+					a.hardBlock = true
+					return
+				}
+			}
+		}
 		if idx < len(restArgs) {
 			a.classifyCommandTokens(restArgs[idx:], restLits[idx:], depth+1)
 		}
@@ -351,17 +376,20 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	// 4. Nested shell interpreters (sh -c "...", bash -c "...")
 	if shellInterpreters[bin] {
 		a.addHazard("wrapper_unwrap")
-		scriptIdx := findFlagValueIndex(restArgs, "-c")
-		if scriptIdx >= 0 && scriptIdx < len(restArgs) {
-			if restLits[scriptIdx] != "" {
-				a.parseAndWalk(restLits[scriptIdx], depth+1)
-			} else {
-				a.addHazard("dynamic_command_name")
-				a.escalate(RiskUnknownEscalated, "Dynamic script passed to "+bin+" -c")
+		for i, flag := range restLits {
+			if flag == "" {
+				a.escalate(RiskUnknownEscalated, "Dynamic shell argument")
+				return
 			}
-		} else {
-			a.escalate(RiskMutating, "Invoking shell interpreter "+bin)
+			if flag == "--" || !strings.HasPrefix(flag, "-") {
+				break
+			}
+			if !strings.HasPrefix(flag, "--") && strings.Contains(flag, "c") {
+				a.inspectScript(restLits, i+1, depth)
+				return
+			}
 		}
+		a.escalate(RiskMutating, "Invoking shell interpreter "+bin)
 		return
 	}
 
@@ -385,6 +413,25 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 
 	// 7. Subcommand-aware tools
 	switch bin {
+	case "awk", "gawk", "sed", "curl", "base64", "find":
+		for i, lit := range restLits {
+			if lit == "" && restArgs[i] != "''" && restArgs[i] != "\"\"" {
+				a.escalate(RiskUnknownEscalated, "Dynamic flags or script cannot be verified for "+bin)
+				break
+			}
+		}
+	}
+	switch bin {
+	case "sort":
+		if hasShortOrLongFlag(restArgs, 'o', "--output") {
+			a.escalate(RiskMutating, "sort writes to an output file")
+		}
+		return
+	case "base64":
+		if hasShortOrLongFlag(restArgs, 'o', "--output") {
+			a.escalate(RiskMutating, "base64 writes to an output file")
+		}
+		return
 	case "git":
 		a.classifyGit(restArgs)
 		return
@@ -397,12 +444,16 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	case "sed":
 		if hasShortOrLongFlag(restArgs, 'i', "--in-place") {
 			a.escalate(RiskMutating, "sed -i modifies files in place")
+		} else if hasShortOrLongFlag(restArgs, 'f', "--file") || sedWrite.MatchString(strings.Join(restArgs, " ")) {
+			a.escalate(RiskUnknownEscalated, "sed script can write files or execute commands")
 		}
 		return
 	case "awk", "gawk":
 		joined := strings.Join(restArgs, " ")
-		if strings.Contains(joined, "system(") {
+		if awkSystem.MatchString(joined) {
 			a.escalate(RiskDestructive, "awk contains system() execution")
+		} else if strings.ContainsAny(joined, ">|") || hasShortOrLongFlag(restArgs, 'f', "--file") {
+			a.escalate(RiskMutating, "awk can write files or start subprocesses")
 		}
 		return
 	case "curl", "wget":
@@ -439,6 +490,10 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 func (a *analyzer) classifyFind(args []string, lits []string, depth int) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		switch arg {
+		case "-fprint", "-fprint0", "-fprintf", "-fls":
+			a.escalate(RiskMutating, "find writes matches to a file")
+		}
 		if arg == "-delete" {
 			a.addHazard("destructive_flag")
 			a.escalate(RiskDestructive, "find -delete removes matched files")
@@ -446,11 +501,13 @@ func (a *analyzer) classifyFind(args []string, lits []string, depth int) {
 		if arg == "-exec" || arg == "-execdir" || arg == "-ok" || arg == "-okdir" {
 			a.addHazard("wrapper_unwrap")
 			end := i + 1
-			for end < len(args) && args[end] != ";" && args[end] != "+" && args[end] != "\\;" {
+			for end < len(args) && args[end] != ";" && (args[end] != "+" || args[end-1] != "{}") {
 				end++
 			}
 			if i+1 < end {
 				a.classifyCommandTokens(args[i+1:end], lits[i+1:end], depth+1)
+			} else {
+				a.escalate(RiskUnknownEscalated, "Missing find command")
 			}
 			i = end
 		}
@@ -458,6 +515,12 @@ func (a *analyzer) classifyFind(args []string, lits []string, depth int) {
 }
 
 func (a *analyzer) classifyGit(args []string) {
+	for len(args) >= 2 && (args[0] == "-C" || args[0] == "--git-dir" || args[0] == "--work-tree") {
+		args = args[2:]
+	}
+	if hasShortOrLongFlag(args, 0, "--output") {
+		a.escalate(RiskMutating, "git writes output to a file")
+	}
 	sub := firstSubcommand(args)
 	switch sub {
 	case "", "status", "log", "diff", "show", "rev-parse", "describe", "ls-files", "blame", "shortlog", "config":
@@ -469,6 +532,8 @@ func (a *analyzer) classifyGit(args []string) {
 		if hasShortOrLongFlag(args, 'D', "--delete") || hasShortOrLongFlag(args, 'd', "") {
 			a.addHazard("destructive_flag")
 			a.escalate(RiskDestructive, "git branch deletion")
+		} else if len(args) > 1 && !hasShortOrLongFlag(args, 'l', "--list") {
+			a.escalate(RiskMutating, "git branch may change refs")
 		}
 		return
 	case "reset":
@@ -519,10 +584,20 @@ func (a *analyzer) classifyDocker(bin string, args []string) {
 }
 
 func (a *analyzer) classifyKubectl(args []string) {
+	for len(args) >= 2 && (args[0] == "-n" || args[0] == "--namespace" || args[0] == "--context" || args[0] == "--kubeconfig") {
+		args = args[2:]
+	}
 	sub := firstSubcommand(args)
 	switch sub {
-	case "", "get", "describe", "logs", "top", "explain", "version", "cluster-info", "config":
+	case "", "get", "describe", "logs", "top", "explain", "version", "cluster-info":
 		return
+	case "config":
+		switch nthSubcommand(args, 2) {
+		case "view", "current-context", "get-contexts", "get-clusters", "get-users":
+			return
+		default:
+			a.escalate(RiskMutating, "kubectl config may modify the active configuration")
+		}
 	case "delete", "drain", "cordon", "taint":
 		a.addHazard("destructive_flag")
 		a.escalate(RiskDestructive, "kubectl "+sub+" alters or deletes cluster resources")
@@ -532,7 +607,22 @@ func (a *analyzer) classifyKubectl(args []string) {
 }
 
 func (a *analyzer) classifyNetworkFetcher(bin string, args []string) {
+	if bin == "wget" {
+		a.escalate(RiskMutating, "wget saves downloads to disk by default")
+		return
+	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--data-") || strings.HasPrefix(arg, "--form") || strings.HasPrefix(arg, "--json") {
+			a.escalate(RiskMutating, "curl sends request data")
+			return
+		}
+	}
 	if hasShortOrLongFlag(args, 'o', "--output") ||
+		hasShortOrLongFlag(args, 'T', "--upload-file") ||
+		hasShortOrLongFlag(args, 'F', "--form") ||
+		hasShortOrLongFlag(args, 'K', "--config") ||
+		hasShortOrLongFlag(args, 'D', "--dump-header") ||
+		hasShortOrLongFlag(args, 'c', "--cookie-jar") ||
 		hasShortOrLongFlag(args, 'O', "--remote-name") ||
 		hasShortOrLongFlag(args, 'd', "--data") ||
 		hasShortOrLongFlag(args, 'X', "--request") {
@@ -578,11 +668,19 @@ func normalizeBinary(raw string) string {
 	return filepath.Base(cleaned)
 }
 
+func trustedBinaryPath(name string) bool {
+	switch filepath.Dir(name) {
+	case "/bin", "/sbin", "/usr/bin", "/usr/sbin":
+		return true
+	}
+	return false
+}
+
 func wordLiteral(w *syntax.Word) string {
 	if w == nil {
 		return ""
 	}
-	if lit := w.Lit(); lit != "" {
+	if lit := w.Lit(); lit != "" && !strings.Contains(lit, "\\") {
 		return lit
 	}
 	// Handle statically quoted strings like 'rm -rf /' or "echo hi" without expansions.
@@ -590,8 +688,16 @@ func wordLiteral(w *syntax.Word) string {
 	for _, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			sb.WriteString(p.Value)
+			for i := 0; i < len(p.Value); i++ {
+				if p.Value[i] == '\\' && i+1 < len(p.Value) {
+					i++
+				}
+				sb.WriteByte(p.Value[i])
+			}
 		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "" // ANSI-C escapes need a separate decoder.
+			}
 			sb.WriteString(p.Value)
 		case *syntax.DblQuoted:
 			for _, dp := range p.Parts {
@@ -618,8 +724,9 @@ func wordText(w *syntax.Word) string {
 }
 
 func isSensitivePath(target string) bool {
+	target = filepath.Clean(target)
 	for _, prefix := range sensitivePathPrefixes {
-		if strings.HasPrefix(target, prefix) || strings.Contains(target, prefix) {
+		if strings.Contains(target, prefix) {
 			return true
 		}
 	}
@@ -627,47 +734,61 @@ func isSensitivePath(target string) bool {
 }
 
 func skipFlagsAndAssigns(args []string, wrapper string) int {
-	flagsWithValue := map[string]bool{
-		"-u": true, "-g": true, "-C": true, "-n": true, "-I": true, "-P": true,
-		"-L": true, "-J": true, "-d": true, "-s": true,
-	}
+	// Options are wrapper-specific. For example sudo -n takes no argument,
+	// whereas nice -n and xargs -n each consume one.
+	timeout := wrapper == "timeout" || wrapper == "gtimeout"
 	i := 0
 	for i < len(args) {
 		arg := args[i]
 		if arg == "--" {
-			return i + 1
-		}
-		if wrapper == "timeout" || wrapper == "gtimeout" {
-			// Skip numeric duration argument (e.g., timeout 10s rm -rf foo)
-			if !strings.HasPrefix(arg, "-") && len(arg) > 0 && arg[0] >= '0' && arg[0] <= '9' {
-				i++
-				continue
-			}
+			i++
+			break
 		}
 		if strings.HasPrefix(arg, "-") {
-			if flagsWithValue[arg] && i+1 < len(args) {
-				i += 2
-			} else {
+			i++
+			if takesValue(wrapper, arg) && i < len(args) {
 				i++
 			}
 			continue
 		}
-		if strings.Contains(arg, "=") && !strings.HasPrefix(arg, "=") {
+		if (wrapper == "env" || wrapper == "sudo") && strings.IndexByte(arg, '=') > 0 {
 			i++
 			continue
 		}
-		return i
+		break
+	}
+	if timeout && i < len(args) {
+		i++
 	}
 	return i
 }
 
-func findFlagValueIndex(args []string, flag string) int {
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == flag {
-			return i + 1
-		}
+func takesValue(wrapper, flag string) bool {
+	var options string
+	switch wrapper {
+	case "sudo", "doas":
+		options = "-u --user -g --group -C -h -p -r -t -D"
+	case "pkexec":
+		options = "--user"
+	case "nice", "ionice":
+		options = "-n --adjustment -c --class"
+	case "env":
+		options = "-u --unset -C --chdir -a --argv0"
+	case "timeout", "gtimeout":
+		options = "-s --signal -k --kill-after"
+	case "xargs":
+		options = "-n -I -P -L -J -d -s -E -a --max-args --max-procs --max-lines --max-chars --delimiter --arg-file"
 	}
-	return -1
+	return slices.Contains(strings.Fields(options), flag)
+}
+
+func (a *analyzer) inspectScript(lits []string, idx, depth int) {
+	if idx >= len(lits) || lits[idx] == "" {
+		a.addHazard("dynamic_command_name")
+		a.escalate(RiskUnknownEscalated, "Missing or dynamic shell script")
+		return
+	}
+	a.parseAndWalk(lits[idx], depth+1)
 }
 
 func firstSubcommand(args []string) string {

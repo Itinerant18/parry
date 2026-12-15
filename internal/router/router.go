@@ -25,15 +25,8 @@ var shellBuiltins = map[string]bool{
 	"unalias": true, "echo": true, "printf": true, "history": true, "exit": true,
 	"clear": true, "true": true, "false": true, "test": true, "[": true,
 	"pushd": true, "popd": true, "jobs": true, "fg": true, "bg": true, "umask": true,
-}
-
-var commonEnglishStarters = map[string]bool{
-	"find": false, // handled carefully: "find all containers..." vs "find . -name ..."
-	"show": true, "list": true, "stop": true, "kill": false, "delete": true,
-	"remove": true, "check": true, "how": true, "what": true, "why": true,
-	"where": true, "which": false, "count": true, "search": true, "create": true,
-	"make": false, "run": true, "start": true, "restart": true, "clean": true,
-	"compress": true, "unzip": false, "explain": true, "fix": true, "convert": true,
+	"command": true, "builtin": true, "source": true, ".": true, "read": true, "type": true,
+	"wait": true, "eval": true, "exec": true, "set": true, "shift": true, "trap": true, "kill": true,
 }
 
 // Classify routes input locally without touching an LLM.
@@ -43,12 +36,12 @@ func Classify(raw string) Decision {
 		return Decision{Kind: RouteShell, Payload: ""}
 	}
 
-	// Explicit wrapper meta-commands (:ro, :rw, :audit, :help, :quit)
+	// Explicit wrapper meta-commands (:ro, :rw, :plan, :audit, :help, :quit)
 	if strings.HasPrefix(trimmed, ":") {
 		return Decision{Kind: RouteBuiltin, Payload: trimmed}
 	}
 
-	// Explicit AI force prefix (? or #)
+	// Explicit AI force prefix (?)
 	if strings.HasPrefix(trimmed, "?") {
 		return Decision{Kind: RouteAI, Payload: strings.TrimSpace(trimmed[1:])}
 	}
@@ -67,18 +60,13 @@ func Classify(raw string) Decision {
 	}
 
 	// Local script path (./script.sh, /usr/bin/foo)
-	if strings.HasPrefix(first, "./") || strings.HasPrefix(first, "/") || strings.HasPrefix(first, "~/") {
+	if strings.HasPrefix(first, "../") || strings.HasPrefix(first, "./") || strings.HasPrefix(first, "/") || strings.HasPrefix(first, "~/") {
 		return Decision{Kind: RouteShell, Payload: trimmed}
 	}
 
 	// Shell builtins
 	if shellBuiltins[first] {
 		return Decision{Kind: RouteShell, Payload: trimmed}
-	}
-
-	// Explicit English prose starters that are not on $PATH
-	if commonEnglishStarters[strings.ToLower(first)] {
-		return Decision{Kind: RouteAI, Payload: trimmed}
 	}
 
 	// Check if first token exists on $PATH
