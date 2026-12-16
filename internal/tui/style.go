@@ -57,18 +57,42 @@ func Badge(t safety.RiskTier) string {
 	return lipgloss.NewStyle().Foreground(tierColor(t)).Bold(true).Render("[" + string(t) + "]")
 }
 
-// ModePill renders the prompt mode tag: RW, RO or PLAN, with an optional
-// "·AUTO" suffix when sandbox-gated auto-read is active.
-func ModePill(mode string) string {
+// Pill renders the compact prompt mode tag (RW, RO, RO·AUTO, PLAN) as
+// bold colored text. The label itself carries the mode, never color alone.
+func Pill(mode string) string {
 	c := lipgloss.TerminalColor(riskRO)
 	switch {
 	case strings.HasPrefix(mode, "RO"):
 		c = modeRO
 	case mode == "PLAN":
-		c = accent
+		c = riskMut
 	}
-	return lipgloss.NewStyle().Foreground(c).Render("[" + mode + "]")
+	if _, off := os.LookupEnv("NO_COLOR"); off || os.Getenv("TERM") == "dumb" {
+		return "[" + mode + "]" // DESIGN §2 no-color form
+	}
+	return lipgloss.NewStyle().Foreground(c).Bold(true).Render(mode)
 }
+
+// RouteTag is the live two-character route pill shown while typing: sh
+// (muted), ai (accent), ?? (blue explain), : (builtin). Empty input shows
+// two spaces so the prompt does not shift.
+func RouteTag(kind string, empty bool) string {
+	if empty {
+		return "  "
+	}
+	switch kind {
+	case "ai":
+		return accentStyle.Bold(true).Render("ai")
+	case "explain":
+		return lipgloss.NewStyle().Foreground(modeRO).Render("??")
+	case "builtin":
+		return dim.Render(": ")
+	}
+	return dim.Render("sh")
+}
+
+// Hint renders a key-hint footer line for a card.
+func Hint(s string) string { return dim.Render(s) }
 
 // Card prefixes every line with a left accent bar tinted by the risk tier.
 // No right border, so a mouse selection copies commands cleanly.

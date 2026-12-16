@@ -81,7 +81,7 @@ func TestRoutingPrecedenceAndPayload(t *testing.T) {
 		{"command -v x", RouteShell, "command -v x"},
 		{"testcmd --help", RouteShell, "testcmd --help"},
 		{"show --help", RouteShell, "show --help"},
-		{"nonexistent", RouteAI, "nonexistent"},
+		{"nonexistent", RouteShell, "nonexistent"}, // single word: shell fast path, not the model
 		{"list files here", RouteAI, "list files here"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
@@ -92,8 +92,86 @@ func TestRoutingPrecedenceAndPayload(t *testing.T) {
 	}
 }
 
+func TestShellNeverMisroutes(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"go", "ls", "git", "head", "grep", "sleep", "make"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	shell := []string{
+		// Env prefixes.
+		"CGO_ENABLED=0 go build ./...", "FOO=1 ./run.sh", "A=1 B=2 make test", "a=1", "a=1 b=2",
+		"GOOS=linux unknowntool build", // assignment then unknown word + flag-free: still a command line
+		// Bash keywords and compound starters.
+		"for f in *.go; do echo $f; done", "if true; then echo y; fi", "while read l; do :; done",
+		"until false; do break; done", "case $x in a) ;; esac", "select x in a b", "time sleep 1",
+		"coproc cat", "declare -a arr", "local x", "readonly X", "typeset y", "shopt -s globstar",
+		"ulimit -n 4096", "dirs -v", "hash -r", "help cd", "logout now", "[[ -f x ]] && echo y",
+		"(( i++ ))", "(cd /tmp && ls)", "{ ls; pwd; }", "function f { :; }",
+		// Operators without spaces.
+		"ls&&pwd", "echo hi;ls", "echo hi>out.txt", "cat<in.txt", "ls|head", "sleep 1&",
+		// Single words: aliases, typos, Windows habits.
+		"ll", "la", "cls", "cd..", "htop", "gti", "thanks",
+		// Signals after an unknown word.
+		"gti status | head", "frobnicate --verbose", "mytool -x arg", "deploy && echo ok",
+		"run it; ls", "echo $(date)", "build `date`", "show $HOME files", "show ${HOME} files",
+		// Known commands.
+		"git status", "go test ./...", "grep -rn TODO .", "make test > log.txt",
+	}
+	for _, in := range shell {
+		if got := Classify(in); got.Kind != RouteShell || got.Payload != in {
+			t.Errorf("Classify(%q) = %+v, want shell", in, got)
+		}
+	}
+	ai := []string{
+		"show the 10 largest files in this directory",
+		"find all files over 100MB in my home directory",
+		"find log files older than 30 days in ./logs and delete them",
+		"what process is listening on port 8080",
+		"how much free disk space do I have",
+		"list my s3 buckets, my key is AKIAIOSFODNN7EXAMPLE",
+		"please install homebrew",
+		"undo my last commit but keep the changes",
+		"replace foo with bar in config.yaml in place",
+		"save the summary > notes.txt",     // bare redirect after English is not a signal
+		"show files bigger than 5 < 10 MB", // nor is <
+		"price went from -5 to 10 degrees", // negative number is not a flag
+		"tom & jerry episodes list",        // lone & is not a list operator
+		"convert $5 to euros",              // $digit is not a variable
+	}
+	for _, in := range ai {
+		if got := Classify(in); got.Kind != RouteAI {
+			t.Errorf("Classify(%q) = %+v, want ai", in, got)
+		}
+	}
+}
+
+func TestPreviewNeverBlocksAndMatchesWhenReady(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "known"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	<-current().done
+	for _, in := range []string{"known arg", "unknown words here", "x", "?? rm -rf /", ":ro"} {
+		if Preview(in) != Classify(in) {
+			t.Errorf("Preview(%q) = %+v, Classify = %+v", in, Preview(in), Classify(in))
+		}
+	}
+	if got := Executables("kno"); len(got) != 1 || got[0] != "known" {
+		t.Errorf("Executables = %v", got)
+	}
+	if got := Executables("shop"); len(got) != 1 || got[0] != "shopt" {
+		t.Errorf("shell words complete too: %v", got)
+	}
+}
+
 func BenchmarkClassify(b *testing.B) {
-	for _, s := range []string{"ls -la", "cd ..", "find all containers", ":plan"} {
+	Warm()
+	<-current().done
+	for _, s := range []string{"ls -la", "cd ..", "find all containers", ":plan", "show me the biggest files here"} {
 		b.Run(s, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				Classify(s)

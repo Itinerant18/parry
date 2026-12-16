@@ -2,7 +2,7 @@
 
 **Last Updated:** December 16, 2026
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stage 6C-2 (`parry-gui`) is committed. A user ran it under WSLg and the window rendered. Stage 6C-1 (`parry-rpc`) shipped at `742ff0d`. [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) at `200251f` is the published release. The Homebrew tap and earlier Stage 1 timing check remain open.
+**Active Phase:** Go terminal polish (router + prompt) is committed. Rust GUI work is paused. Stage 6C-2 (`parry-gui`) is committed at `01955db`. A user ran it under WSLg and the window rendered. Stage 6C-1 (`parry-rpc`) shipped at `742ff0d`. [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) at `200251f` is the published release. The Homebrew tap and earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -30,6 +30,7 @@
 | **ADR-017** | **Parse errors keep what precedes them (Stage 5)** | On a syntax error the analyzer still escalates to UNKNOWN (`parse_error`). It also walks every statement `Parser.Stmts` parsed before the error, because a shell runs those first. Trailing junk cannot lift a hard block or lower a preceding `rm -rf`. Found by `FuzzAnalyze`. |
 | **ADR-018** | **Per-connection daemon sessions (Stage 6A)** | The local socket checks the peer UID. Each connection starts in read-only mode with an independent cwd, bounded history, approval, discovery and diagnosis state. RPC requires explicit confirmation even for reads. A trusted same-user client collects consent. |
 | **ADR-020** | **GUI VT engine: `alacritty_terminal` 0.26.0 behind `VtEngine` (Stage 6C-2)** | `libghostty-vt` needs Zig 0.17.x, which would be a third toolchain next to Go and Rust. `alacritty_terminal` (Apache-2.0, pure Rust, default features off) builds with Cargo alone. All grid access goes through the `parry-gui` `VtEngine` trait (`feed`, `resize`, `scroll`, `rows`), so moving to Ghostty later touches one file. Terminal replies (DA, OSC 52, title) go to `VoidListener` and are never written back. |
+| **ADR-021** | **Shell-first routing (Go terminal polish)** | English requests that never reach the shell are cheap. A shell command sent to the model hangs for minutes or gets rewritten. Without `?`, these route to shell: one word (typos, aliases, `cd..`), a leading `VAR=val`, a bash keyword or compound starter, or `\|`, `&&`, `;`, `$(`, backticks, `$VAR` or `-flag` after any first word. A bare `>`/`<` counts only when the command resolves, because raw shell runs unprompted in `[RW]` and `save the summary > notes.txt` would truncate the file before failing with 127. Natural `find …` sentences still go to AI. |
 | **ADR-019** | **Shared launch gate** | Both frontends use `internal/core.Gate` to consume an exact, single-use 60-second approval, re-check AST policy and require a successful pre-launch audit for non-read-only commands. The daemon refuses read-only runs when the kernel sandbox is unavailable. |
 
 ## 2. Current Implementation Inventory
@@ -40,13 +41,14 @@
 | `go.mod`, `go.sum`, `Makefile`, `LICENSE`, `.gitignore` | **Verified** | Module tidy and verification succeeded. Only `mvdan.cc/sh/v3 v3.10.0` is required beyond the standard library. |
 | `internal/safety/ast.go` + `ast_test.go` | **Verified** | 137 table cases passed, including the original 67 unchanged. Decoder and interpreter detection now follows wrapped commands. |
 | `internal/redact/redact.go` + `redact_test.go` | **Verified** | Regex and Shannon entropy tests passed, including quoted credentials, tokens and multiline keys. |
-| `internal/router/` | **Verified** | Prefix and payload tests include `:plan`, `find` collisions, explicit paths, builtins and PATH resolution. |
+| `internal/router/` | **Verified (Go terminal polish)** | ADR-021 shell-first rules. A `$PATH` name index (`path.go`) is built once in the background, so `Classify` stays at about 50–190 ns. `Preview` never calls `exec.LookPath`, for the live tag. `Executables` serves Tab. |
 | `internal/llm/` | **Verified** | Native Ollama `/api/chat` by default. Explicit OpenAI-compatible mode. Both use strict schemas, bounded responses, scrubbed context and delimited terminal data. No automatic cloud fallback. |
 | `internal/exec/` | **Verified** | Compound cwd capture via an immediately unlinked file, two 16 KiB rings, group interruption, timeout and escalation, and direct TTY handoff. Both execution paths share the startup sandbox selection. |
 | `internal/sandbox/` | **Verified on Linux** | A real startup probe selects Bubblewrap, Seatbelt or an explicit `[AST-ONLY]` fallback. Failure disables automatic execution. Native macOS execution still needs a Mac. |
 | `internal/audit/logger.go`, `file_unix.go`, `logger_test.go` | **Verified** | Tests cover private permissions, append order, link rejection and scrubbing verdicts without changing caller data. |
 | `cmd/parry/` | **Verified** | `:plan` prevents execution until `:ro` or `:rw`. Discovery requires both READ_ONLY and a working kernel sandbox. Rollbacks and up to two suggested fixes each require fresh AST review and approval. |
 | `internal/tui/` | **Verified (Stage 4A)** | Left-bar cards and badges, line editor with `Ctrl+R` fuzzy search, checkbox picker, spinner. Renders and returns raw selections only. Quoting and assembly live in `cmd/parry/targets.go`. |
+| `internal/tui/` additions | **Verified (Go terminal polish)** | `ReadPrompt`: Up/Down and Ctrl+P/N history recall with the draft kept, Tab completion (`complete.go`: paths, `/` on dirs, escaped spaces or the opened quote, `$PATH` commands in command position), and a live `sh`/`ai`/`??`/`:` route tag. Approval prompts have no history and never recall into an answer. |
 | `cmd/parry/targets.go` | **Verified (Stage 4A)** | Replaces `docker.go`. Validated Docker rows, placeholder-position check, option-like and control-character target rejection, `syntax.Quote`, then `safety.Analyze` via the normal approval gate. |
 | `cmd/parry/approval.go`, `explain.go`, `machine.go`, `fastpath.go`, `ptymode.go` | **Verified (Stage 4B)** | Bound approvals, `??` explain, `-p --json`, no-LLM fast path, PTY gating. Post-run verification lives in `targets.go`. |
 | `internal/exec/pty.go` | **Verified (Stage 4B)** | Path C persistent bash on a `creack/pty` PTY with per-command nonce markers. `RunTo` writer seam and exported `IsInteractive` in `runner.go`. |
@@ -60,6 +62,9 @@
 
 ## 3. Verified Technical Gotchas & Pitfalls
 
+- **`exec.LookPath` on WSL:** With about 93 PATH entries, most on `/mnt/c`, a miss costs 140–280 ms. Every English prompt paid this before ADR-021. Scanning the whole PATH takes about 215 ms and the Linux dirs alone 2.4 ms. Index once in the background and never call `LookPath` per keystroke.
+- **9p startup I/O:** Reading `.git/HEAD` on `/mnt/c` added about 7 ms to the first prompt in tmux, even from a goroutine during config loading (9p calls contend). The lookup starts just before the first prompt and never blocks it, so the branch can appear from the second prompt. Compare startup against HEAD with interleaved runs, because 9p medians drift by 3–5 ms between batches.
+- **Python on Windows writes CRLF:** `open(p,'w')` translates `\n`. Use `newline=''` or run `gofmt -w` afterwards, because `gofmt -l` flags every touched file.
 - **WSL2 baseline:** The local `qwen2.5-coder:7b` tag points to `7b-instruct-q5_K_M`. Ollama 0.40.22 answered "hi" on an RTX 3050 with a 75% GPU / 25% CPU split and 2,048 context. The first request took about 70 s. The loopback-only Ollama server is a transient user service. After a WSL restart, start it with `OLLAMA_NO_CLOUD=1 OLLAMA_CONTEXT_LENGTH=2048 ollama serve`.
 
 - **Ollama Structured Outputs:** Passing bare `format: "json"` in Ollama is only a prompt nudge and can still drop or hallucinate fields on 7B models. Use Ollama `v0.5+` native `/api/chat` with the **full JSON Schema object** in `format` for token-level constrained decoding, and recommend `Q5_K_M` quantization minimum.
@@ -151,6 +156,23 @@
     - The WSLg window appears as an `msrdc` window titled `[WARN:COPY MODE] parry (Ubuntu)`. GDI capture (`CopyFromScreen`, `PrintWindow`) returned other windows or black, even for `glxgears`, so no screenshot exists. Windows `SendKeys` reached the app. The audit showed `pwd` approved with exit 0 and `curl … | sh` hard-blocked and not executed. GUI cancel was not confirmed from the audit.
     - A user screenshot showed the window rendering correctly. `cd..` routes to the planner. Ollama hung on `localhost:11434`, so the request waited for the 3-minute provider timeout. The GUI now explains planner waits and offers Ctrl+C or the `!` prefix.
     - Not built: target picker, `diagnose.error`, `??` explain, paste, Rust CI job.
+
+22. Go terminal polish (router + prompt) on WSL2 Ubuntu.
+    - **Router (ADR-021):** One-word lines such as `nonexistent` now route to shell (one existing router row updated as requested). New tests cover env prefixes, every listed keyword, operators without spaces, one-word typos and aliases, flags, pipes, and English that stays AI (bare redirects, negative numbers, a lone `&`, `$5`). The offline eval passed 25/25.
+    - **Prompt:** `RW ~/w/s/parry (master) sh ❯`. It shows a bold colored mode label without brackets, a fish-style short cwd, and the branch from `.git/HEAD` with no subprocess (worktree `gitdir:` and detached short hash supported). After it come the live route tag and the exit code when nonzero. DESIGN.md §4 still shows `[RW] parry ❯`, so update it if this is accepted.
+    - **Banner and cards:** The banner is one line with version, mode, guard, provider/model and `:help`. Sandbox-off, auto-read, repo policy and PTY each add a warning line only when they apply. Approval prompts gained a dim key-hint line. The picker already had hints.
+    - **Gate:** 787 `--- PASS`, 0 FAIL/SKIP. Static binary 8,462,498 bytes. Lint 0 and `govulncheck` clean. No `internal/safety` changes.
+    - **tmux (temp HOME, seeded audit):** Tags showed `sh` for `git st`, `CGO_ENABLED=0 go build` and `cd..`, `ai` for English and `??` for explain. Up recalled audit entries newest first, and Down restored the draft. Tab produced `internal/router/`, listed `machine.go  main.go  main_test.go` and completed `tmu` to `tmux`. After `pwd`, Up recalled the session line.
+    - **Review fixes:**
+      - Tab never offers names containing control or format characters. A `a\nmake` file would otherwise split into two unprompted `[RW]` commands.
+      - Recall resets after Ctrl+C and after a Ctrl+R accept.
+      - A `cd` before the startup git lookup finishes no longer shows the old branch.
+      - The prompt repaints once when the PATH index is ready (`router.Ready`).
+      - The pill keeps brackets under `NO_COLOR`.
+      - `:help` lists Up/Down and Tab, and diagnosis cards gained footer hints.
+      - `GOOS=darwin` builds.
+    - **One-word typos:** In `[RW]`, `gti` and `cd..` exit 127 at once with no planner call. In `:ro` and `:plan`, `gti` shows an `UNKNOWN_ESCALATED` `[BLOCKED]` card. Two-word typos (`gti status`) still go to AI as specified, and wait on the planner.
+    - **Performance:** Startup is at parity with HEAD. tmux first prompt was 26.5 ms vs 28.8 ms, and interleaved piped medians were 9.5 vs 8.9 ms on `/mnt/c`. On ext4 they were 21.1 vs 21.1 ms. `--version` takes 2.0 ms and idle RSS is 12.9 MB. Both tmux figures include tmux polling overhead.
 
 ## 4a. Post-`v0.2` Backlog
 

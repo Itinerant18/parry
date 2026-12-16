@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"unicode"
@@ -34,10 +35,79 @@ type lineModel struct {
 	hit       int // index into history, -1 when nothing matches
 	done      bool
 	err       error
+
+	// Up/Down recall: pos indexes history (len = the draft line), -1 until
+	// the first recall; draft keeps the line that was being typed.
+	pos   int
+	draft string
+
+	end      string              // printed after the live tag, e.g. "❯ "
+	tag      func(string) string // live route pill for the current text
+	complete func(line string, cur int) (string, int, []string)
+	cands    []string // Tab candidates shown under the line until the next key
+	refresh  <-chan struct{}
 }
 
+// LineOptions configures the main prompt. Prompt and End surround the live
+// Tag; History (oldest first) feeds Up/Down and Ctrl+R; Complete serves Tab.
+type LineOptions struct {
+	Prompt, End string
+	Tag         func(line string) string
+	History     func() []string
+	Complete    func(line string, cur int) (string, int, []string)
+	// Refresh, when it closes, repaints once (the live tag may change when
+	// a background index becomes ready).
+	Refresh <-chan struct{}
+}
+
+type refreshMsg struct{}
+
 func newLine(prompt string, idle bool, history func() []string) lineModel {
-	return lineModel{prompt: prompt, idle: idle, load: history, hit: -1}
+	return lineModel{prompt: prompt, idle: idle, load: history, hit: -1, pos: -1}
+}
+
+func newPrompt(o LineOptions) lineModel {
+	m := newLine(o.Prompt, true, o.History)
+	m.end, m.tag, m.complete, m.refresh = o.End, o.Tag, o.Complete, o.Refresh
+	return m
+}
+
+func (m *lineModel) loadHistory() bool {
+	if m.load == nil {
+		return false
+	}
+	if m.history == nil {
+		m.history = []string{}
+		for _, h := range m.load() {
+			// Recalled lines skip insert's filter; drop any carrying
+			// control characters instead of showing them.
+			if h == Sanitize(h) {
+				m.history = append(m.history, h)
+			}
+		}
+	}
+	return true
+}
+
+// recall steps through history; stepping past the newest entry restores
+// the draft that was being typed.
+func (m *lineModel) recall(step int) {
+	if !m.loadHistory() || len(m.history) == 0 {
+		return
+	}
+	if m.pos < 0 {
+		m.pos, m.draft = len(m.history), m.value()
+	}
+	next := min(max(m.pos+step, 0), len(m.history))
+	if next == m.pos {
+		return
+	}
+	m.pos = next
+	if m.pos == len(m.history) {
+		m.set(m.draft)
+	} else {
+		m.set(m.history[m.pos])
+	}
 }
 
 func (m lineModel) value() string { return string(m.buf) }
@@ -47,7 +117,13 @@ func (m *lineModel) set(s string) {
 	m.cur = len(m.buf)
 }
 
-func (m lineModel) Init() tea.Cmd { return nil }
+func (m lineModel) Init() tea.Cmd {
+	if m.refresh == nil {
+		return nil
+	}
+	ch := m.refresh
+	return func() tea.Msg { <-ch; return refreshMsg{} }
+}
 
 func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
@@ -61,7 +137,21 @@ func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.searching {
 		return m.updateSearch(key)
 	}
+	m.cands = nil
 	switch key.Type {
+	case tea.KeyUp, tea.KeyCtrlP:
+		m.recall(-1)
+	case tea.KeyDown, tea.KeyCtrlN:
+		m.recall(1)
+	case tea.KeyTab:
+		if m.complete != nil {
+			line, cur, cands := m.complete(m.value(), m.cur)
+			m.buf = []rune(line)
+			m.cur = min(max(cur, 0), len(m.buf))
+			if len(cands) > 1 {
+				m.cands = cands
+			}
+		}
 	case tea.KeyEnter:
 		m.done = true
 		return m, tea.Quit
@@ -76,6 +166,7 @@ func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyCtrlC:
 		if m.idle {
 			m.set("")
+			m.pos = -1
 			return m, nil
 		}
 		m.done, m.err = true, ErrCanceled
@@ -87,17 +178,7 @@ func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.deleteAt(m.cur)
 	case tea.KeyCtrlR:
-		if m.load != nil {
-			if m.history == nil {
-				m.history = []string{}
-				for _, h := range m.load() {
-					// Recalled lines skip insert's filter; drop any
-					// carrying control characters instead of showing them.
-					if h == Sanitize(h) {
-						m.history = append(m.history, h)
-					}
-				}
-			}
+		if m.loadHistory() {
 			m.searching, m.query = true, ""
 			m.hit = m.find(len(m.history) - 1)
 		}
@@ -168,6 +249,7 @@ func (m lineModel) updateSearch(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Accept into the line without running it; Enter again executes.
 		if m.hit >= 0 {
 			m.set(m.history[m.hit])
+			m.pos = -1
 		}
 		m.searching = false
 	case tea.KeyEsc, tea.KeyCtrlC, tea.KeyCtrlG:
@@ -230,15 +312,47 @@ func (m lineModel) View() string {
 		}
 		return Dim("("+label+")") + "'" + m.query + "': " + match
 	}
+	if len(m.cands) > 0 {
+		return m.render(true) + "\n" + m.candidates()
+	}
 	return m.render(true)
+}
+
+// candidates lists Tab matches on at most two terminal lines.
+func (m lineModel) candidates() string {
+	width := m.width
+	if width <= 0 {
+		width = 80
+	}
+	var b strings.Builder
+	col, lines := 0, 1
+	for i, c := range m.cands {
+		c = Sanitize(c)
+		w := lipgloss.Width(c) + 2
+		if col+w > width {
+			if lines == 2 {
+				fmt.Fprintf(&b, "… +%d", len(m.cands)-i)
+				break
+			}
+			b.WriteByte('\n')
+			col, lines = 0, lines+1
+		}
+		b.WriteString(c + "  ")
+		col += w
+	}
+	return Dim(strings.TrimRight(b.String(), " "))
 }
 
 // render hard-wraps the line at the terminal width: Bubble Tea's inline
 // renderer clips lines at the edge, which would hide part of a long command.
 func (m lineModel) render(cursor bool) string {
 	var b strings.Builder
-	b.WriteString(m.prompt)
-	col := lipgloss.Width(m.prompt)
+	prompt := m.prompt
+	if m.tag != nil {
+		prompt += m.tag(m.value()) + m.end
+	}
+	b.WriteString(prompt)
+	col := lipgloss.Width(prompt)
 	n := len(m.buf)
 	if cursor && m.cur == n {
 		n++ // a cell for the cursor after the last rune
@@ -271,10 +385,19 @@ func ReadLine(prompt string, idle bool, history func() []string) (string, error)
 		// prompt keeps typeahead: that is the user starting the next command.
 		drainInput()
 	}
-	res, err := tea.NewProgram(newLine(prompt, idle, history)).Run()
+	return run(newLine(prompt, idle, history))
+}
+
+// ReadPrompt reads the main prompt line with history recall, Tab
+// completion and a live tag. It never drains typeahead: that is the user
+// starting the next command.
+func ReadPrompt(o LineOptions) (string, error) { return run(newPrompt(o)) }
+
+func run(m lineModel) (string, error) {
+	res, err := tea.NewProgram(m).Run()
 	if err != nil {
 		return "", err
 	}
-	m := res.(lineModel)
-	return m.value(), m.err
+	out := res.(lineModel)
+	return out.value(), out.err
 }

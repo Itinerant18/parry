@@ -10,7 +10,6 @@ import (
 	"os"
 	osexec "os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -43,8 +42,12 @@ type session struct {
 	run, capture func(context.Context, string, string, bool, time.Duration) exec.Result
 	auditLogger  *audit.Logger
 	history      []llm.HistorySnapshot
-	lastRollback string
-	now          func() time.Time // approval expiry clock; nil means time.Now
+	typed        []string // lines entered this session, for Up/Down recall
+	// gitCWD/gitHead cache where HEAD lives for the current directory.
+	gitCWD, gitHead string
+	gitPending      chan gitLookup // startup lookup for gitCWD, consumed once
+	lastRollback    string
+	now             func() time.Time // approval expiry clock; nil means time.Now
 
 	// autoRead auto-runs READ_ONLY AI commands inside the kernel sandbox.
 	// It is only ever true while hasSandbox is true (ADR-006).
@@ -153,6 +156,7 @@ func main() {
 		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available,
 		run: exec.Run, capture: capture, auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
 		policy: conf.Policy, repoTools: conf.RepoTools, repoConfig: conf.RepoPath,
+		gitCWD: cwd,
 	}
 	if opts.autoRead {
 		s.setAutoRead(true)
@@ -181,27 +185,42 @@ func main() {
 			fmt.Println()
 		}
 	}()
+	// Index $PATH in the background once the first prompt is up; routing
+	// never waits on it (exec.LookPath covers the gap).
+	// ponytail: fixed 50 ms delay keeps the scan off startup; trigger it
+	// from the first render if startup ever grows past that.
+	time.AfterFunc(50*time.Millisecond, router.Warm)
+	s.startGitLookup()
 	s.printBanner()
 	s.loop()
 	s.setPTY(false) // hang up the persistent shell, if any
 }
 
+// printBanner prints one line (version, mode, guard, model). Safety
+// trade-offs that are switched on get their own warning line (Rule 6.5).
 func (s *session) printBanner() {
-	guard := tui.Warn("[AST-ONLY] OS sandbox unavailable, --auto-read disabled")
+	mode := "RW"
+	if s.readOnly {
+		mode = "RO"
+	}
+	guard := tui.Warn("AST only, no OS sandbox")
 	if s.hasSandbox {
 		guard = "AST + " + s.sandboxName
 	}
+	fmt.Printf("%s %s %s %s %s %s\n", tui.Bold(tui.Accent("parry")), tui.Dim(version), tui.Pill(mode),
+		guard, tui.Dim("· "+s.client.Name()+" "+s.model+" ·"), tui.Dim(":help"))
+	if !s.hasSandbox {
+		fmt.Println(tui.Warn("  ! OS sandbox unavailable: --auto-read disabled, :ro relies on the AST gate alone"))
+	}
 	if s.autoRead {
-		guard += " · " + tui.Warn("auto-read ON (READ_ONLY AI commands run unprompted; network stays reachable)")
+		fmt.Println(tui.Warn("  ! auto-read ON: READ_ONLY AI commands run unprompted in the sandbox; network stays reachable"))
 	}
 	if s.repoConfig != "" {
-		guard += " · " + tui.Dim(fmt.Sprintf("repo policy %s (+%d tools at [y/N], never auto-run)", tui.Sanitize(s.repoConfig), len(s.repoTools)))
+		fmt.Println(tui.Dim(fmt.Sprintf("  repo policy %s (+%d tools at [y/N], never auto-run)", tui.Sanitize(s.repoConfig), len(s.repoTools))))
 	}
 	if s.ptyMode {
-		guard += " · " + tui.Warn("PTY shell (raw [RW] commands share env/aliases; AST checks the text, not alias expansions)")
+		fmt.Println(tui.Warn("  ! PTY shell: raw [RW] commands share env/aliases; the AST checks the text, not alias expansions"))
 	}
-	fmt.Printf("%s — %s · %s · %s\n", tui.Bold(tui.Accent("parry")), s.client.Name(), s.model, guard)
-	fmt.Println(tui.Dim("Type shell commands or plain English. ? AI, ?? explain, ! shell, :plan, :ro/:rw, :autoread, Ctrl+R history, :help"))
 }
 
 // setAutoRead enforces ADR-006: auto-read exists only on top of a working
@@ -220,11 +239,13 @@ func (s *session) setAutoRead(on bool) bool {
 // Ctrl+C clears the line and Ctrl+R searches history.
 func (s *session) readLine(prompt string, idle bool) (string, error) {
 	if s.tty {
-		var history func() []string
+		var line string
+		var err error
 		if idle {
-			history = func() []string { return s.auditLogger.RecentCommands(1000) }
+			line, err = tui.ReadPrompt(s.lineOptions())
+		} else {
+			line, err = tui.ReadLine(prompt, false, nil)
 		}
-		line, err := tui.ReadLine(prompt, idle, history)
 		if err == nil || errors.Is(err, io.EOF) || errors.Is(err, tui.ErrCanceled) {
 			return line, err
 		}
@@ -249,6 +270,12 @@ func (s *session) loop() {
 		if err != nil || line == "" {
 			continue
 		}
+		if n := len(s.typed); n == 0 || s.typed[n-1] != line {
+			s.typed = append(s.typed, line)
+			if len(s.typed) > 500 {
+				s.typed = s.typed[1:]
+			}
+		}
 		if line == "exit" || line == ":quit" || line == ":q" {
 			return
 		}
@@ -265,24 +292,6 @@ func (s *session) loop() {
 			s.explain(decision.Payload)
 		}
 	}
-}
-
-func (s *session) prompt() string {
-	mode := "RW"
-	if s.readOnly {
-		mode = "RO"
-	}
-	if s.autoRead {
-		mode += "·AUTO"
-	}
-	if s.planOnly {
-		mode = "PLAN"
-	}
-	exit := ""
-	if n := len(s.history); n > 0 && s.history[n-1].ExitCode != 0 {
-		exit = tui.Alert(fmt.Sprintf("(exit %d) ", s.history[n-1].ExitCode))
-	}
-	return fmt.Sprintf("%s %s %s%s ", tui.ModePill(mode), tui.Bold(filepath.Base(s.cwd)), exit, tui.Accent("❯"))
 }
 
 func (s *session) handleBuiltin(cmd string) {
@@ -336,6 +345,8 @@ func (s *session) handleBuiltin(cmd string) {
 		fmt.Println("  ?? <command>  Explain a command without running it (grounded in local --help)")
 		fmt.Println("  ! <command>   Force raw shell execution (still checked in :ro mode)")
 		fmt.Println("Keys:")
+		fmt.Println("  Up / Down     Recall earlier lines (session + approved history); Down returns to your draft")
+		fmt.Println("  Tab           Complete files, directories and commands")
 		fmt.Println("  Ctrl+R        Fuzzy search approved command history")
 		fmt.Println("  Ctrl+C        Clear the line (idle) or cancel planning / a prompt")
 		fmt.Println("  Ctrl+D        Exit on an empty line")
@@ -489,12 +500,14 @@ func (s *session) diagnose(cmd string, res exec.Result, sandboxed bool) string {
 		for _, step := range d.ManualNextSteps {
 			lines = append(lines, "  • "+tui.Sanitize(step))
 		}
+		lines = append(lines, tui.Hint("No automatic fix. Nothing was run; follow the steps above."))
 		fmt.Print(tui.Card(safety.RiskMutating, lines...))
 		return ""
 	}
 	fix := strings.TrimSpace(*d.SuggestedFixCommand)
 	if fix != "" {
-		lines = append(lines, "", tui.Bold("Suggested Fix:")+" "+shown(fix))
+		lines = append(lines, "", tui.Bold("Suggested Fix:")+" "+shown(fix),
+			tui.Hint("The fix gets its own safety check and approval below; it never runs automatically."))
 	}
 	fmt.Print(tui.Card(safety.RiskMutating, lines...))
 	return fix
@@ -712,13 +725,16 @@ func (s *session) promptApproval(v safety.SafetyVerdict, cmd string) bool {
 	var prompt string
 	switch v.ApprovalPolicy {
 	case safety.PolicyAutoAllow:
+		fmt.Println(tui.Hint("│ Enter/y run · n skip · Ctrl+C cancel"))
 		prompt = "Run read-only command? [Y/n]: "
 	case safety.PolicyConfirmYN:
+		fmt.Println(tui.Hint("│ y run · Enter/n skip · Ctrl+C cancel"))
 		prompt = "Approve mutating command? [y/N]: "
 	case safety.PolicyTypeConfirm:
 		// Print the full command with fmt (the terminal soft-wraps it); a
 		// long prompt line would be clipped by the inline renderer.
 		fmt.Printf("%s Type %s to run %q\n", tui.Alert("DESTRUCTIVE/ESCALATED:"), tui.Bold("CONFIRM"), cmd)
+		fmt.Println(tui.Hint("│ exact uppercase CONFIRM runs · anything else or Ctrl+C cancels"))
 		prompt = "Type CONFIRM: "
 	default:
 		return false
