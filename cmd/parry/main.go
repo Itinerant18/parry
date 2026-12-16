@@ -87,6 +87,8 @@ func main() {
 	// Agent entry points must not initialize providers, the REPL or a PTY.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "preview":
+			os.Exit(previewCommand(os.Args[2:], os.Stdout))
 		case "audit":
 			if (len(os.Args) != 3 && len(os.Args) != 4) || os.Args[2] != "verify" {
 				fmt.Fprintln(os.Stderr, "usage: parry audit verify [previous-checkpoint]")
@@ -481,6 +483,35 @@ func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerd
 	if askRaw || (s.guarded && route != "shell") {
 		fmt.Println("Review command", shown(cmd))
 	}
+	var reviewed *approval
+	if (s.guarded || s.planOnly) && v.RiskTier != safety.RiskReadOnly {
+		var impact core.Impact
+		if blocked || s.planOnly {
+			impact = core.Preview(s.cwd, cmd)
+			if s.guarded {
+				v = impact.ReviewVerdict(v)
+			}
+		} else {
+			// Keep the exact snapshot displayed here through consent.
+			reviewed = s.grant(route, cmd, false, v)
+			impact = reviewed.Impact()
+			v = reviewed.ReviewVerdict(v)
+		}
+		if err := printImpact(os.Stdout, impact); err != nil {
+			if reviewed != nil {
+				reviewed.Revoke()
+			}
+			fmt.Fprintln(os.Stderr, "Preview could not be displayed. Nothing executed.")
+			s.logAudit(raw, route+":refused", cmd, v, false, -1, rollback)
+			return v, nil
+		}
+		if impact.Status == core.Unavailable && reviewed != nil {
+			reviewed.Revoke()
+			fmt.Println("Guard could not verify this preview. Nothing executed.")
+			s.logAudit(raw, route+":refused", cmd, v, false, -1, rollback)
+			return v, nil
+		}
+	}
 	if askRaw || route != "shell" || blocked || s.planOnly {
 		s.printVerdict(v)
 	}
@@ -501,24 +532,21 @@ func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerd
 		fmt.Printf("└ %s read-only, running in %s\n", tui.OK("[AUTO]"), s.sandboxName)
 		return v, s.grant(route, cmd, true, v)
 	case s.guarded && !s.tty:
+		if reviewed != nil {
+			reviewed.Revoke()
+		}
 		fmt.Println("Guard requires interactive approval. Nothing executed.")
 	default:
 		// Snapshot before waiting. Changing policy, cwd or a reviewed resource
 		// while the prompt is open requires a fresh review.
-		a := s.grant(route, cmd, false, v)
-		if s.guarded && v.RiskTier != safety.RiskReadOnly {
-			paths := a.LiteralTargets()
-			fmt.Printf("Checked path candidates (%d). Total impact unknown.\n", len(paths))
-			for _, name := range paths[:min(8, len(paths))] {
-				fmt.Printf("  %q\n", name)
-			}
-			if len(paths) > 8 {
-				fmt.Printf("  and %d more\n", len(paths)-8)
-			}
+		a := reviewed
+		if a == nil {
+			a = s.grant(route, cmd, false, v)
 		}
 		if s.promptApproval(v, cmd) {
 			return v, a
 		}
+		a.Revoke()
 		fmt.Println("Canceled.")
 	}
 	s.logAudit(raw, route, cmd, v, false, -1, rollback)
@@ -532,7 +560,7 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 		return false
 	}
 	if s.planOnly && route == "shell" {
-		fmt.Println("Proposed command:", cmd)
+		fmt.Println("Proposed command:", shown(cmd))
 	}
 	failed := map[string]bool{}
 	for attempts := 0; ; attempts++ {
@@ -687,7 +715,8 @@ func (s *session) preview(raw string, discovery *string) (string, bool) {
 			s.logAudit(raw, "ai_discovery", cmd, v, false, -1, "")
 			return "", false
 		}
-		res, err := s.execute(a, cmd, s.timeout, false)
+		// Guarded discovery must not stream unvalidated terminal bytes.
+		res, err := s.execute(a, cmd, s.timeout, s.guarded)
 		if err != nil {
 			s.refuse(raw, "ai_discovery", cmd, v, err)
 			return "", false
@@ -695,6 +724,10 @@ func (s *session) preview(raw string, discovery *string) (string, bool) {
 		s.logRun(raw, "ai_discovery", cmd, v, a, res.ExitCode, "")
 		if res.ExitCode != 0 || res.TimedOut || res.Canceled {
 			fmt.Println("Discovery failed. No changes made.")
+			return "", false
+		}
+		if len(res.Stdout) >= maxDiscoveryBytes || (s.guarded && res.Stderr != "") {
+			fmt.Println("Discovery incomplete or ambiguous. No changes made.")
 			return "", false
 		}
 		if strings.TrimSpace(res.Stdout) == "" {
@@ -731,10 +764,13 @@ func (s *session) chooseTargets(intent, rows string) ([]string, error) {
 		return nil, err
 	}
 	var ids []string
+	seen := make(map[int]bool)
 	for _, i := range picked {
-		if i >= 0 && i < len(targets) {
-			ids = append(ids, targets[i].ID)
+		if i < 0 || i >= len(targets) || seen[i] {
+			return nil, errors.New("invalid or duplicate picker selection")
 		}
+		seen[i] = true
+		ids = append(ids, targets[i].ID)
 	}
 	if len(ids) == 0 {
 		return nil, errors.New("no targets selected")
@@ -794,7 +830,11 @@ func (s *session) handleAIIntent(raw, intent string) {
 			return
 		}
 		if dockerTemplate && !s.planOnly {
+			deadline := s.clock().Add(core.ApprovalTTL)
 			ids, err := s.chooseTargets(intent, rows)
+			if err == nil && !s.clock().Before(deadline) {
+				err = errors.New("discovery expired, refresh the preview")
+			}
 			verifyIDs = ids
 			var stop, start string
 			if err == nil {
@@ -826,7 +866,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 	// by safety.Analyze in authorize, never by its rendering.
 	lines := []string{tui.Bold("Proposed:") + " " + shown(cmd)}
 	if plan.Summary != "" {
-		lines = append(lines, tui.Wrap("Summary:  "+tui.Sanitize(plan.Summary)))
+		lines = append(lines, tui.Wrap("Model summary:  "+tui.Sanitize(plan.Summary)))
 	}
 	if rollback != "" {
 		lines = append(lines, tui.Dim("Rollback: "+shown(rollback)+"  (saved to :undo on success)"))
@@ -841,7 +881,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 		}
 	}
 	if plan.DryRunCommand != nil && *plan.DryRunCommand != "" {
-		lines = append(lines, tui.Dim("Dry-run:  "+tui.Sanitize(*plan.DryRunCommand)))
+		lines = append(lines, tui.Dim("Model dry-run omitted. Only local preview rules can supply a hint."))
 	}
 	fmt.Print(tui.Card(s.analyze(cmd, s.readOnly).RiskTier, lines...))
 	if s.handleShellCommand(raw, cmd, "ai", rollback) && len(verifyIDs) > 0 {

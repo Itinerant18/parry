@@ -25,6 +25,7 @@ type launchSnapshot struct {
 	files    []reviewFile
 	patterns map[string][]string
 	valid    bool
+	impact   Impact
 }
 
 type reviewFile struct {
@@ -94,7 +95,7 @@ func resolveReviewFile(cwd, name string, executable bool) (reviewFile, bool) {
 	return f, true
 }
 
-func snapshotLaunch(cwd, cmd string, reviewFiles bool) launchSnapshot {
+func snapshotLaunch(cwd, cmd string, reviewFiles, estimate bool) launchSnapshot {
 	dir, err := os.Stat(cwd)
 	if err != nil || !dir.IsDir() {
 		return launchSnapshot{}
@@ -131,7 +132,13 @@ func snapshotLaunch(cwd, cmd string, reviewFiles bool) launchSnapshot {
 	add(shell, true)
 	// Only statically identifiable names and bounded glob sets. The exact original command is bound
 	// separately, including operators, quoting and any selected target IDs.
+	var first *syntax.Stmt
+	statements := 0
 	parseErr := syntax.NewParser(syntax.Variant(syntax.LangBash)).Stmts(strings.NewReader(cmd), func(stmt *syntax.Stmt) bool {
+		statements++
+		if statements == 1 {
+			first = stmt
+		}
 		syntax.Walk(stmt, func(n syntax.Node) bool {
 			switch x := n.(type) {
 			case *syntax.Word:
@@ -204,6 +211,13 @@ func snapshotLaunch(cwd, cmd string, reviewFiles bool) launchSnapshot {
 		return s.valid
 	})
 	s.valid = s.valid && parseErr == nil
+	if estimate && s.valid {
+		if statements == 1 {
+			s.impact = s.estimate(first, add)
+		} else {
+			s.impact = unknownImpact("Multiple statements or no simple command")
+		}
+	}
 	return s
 }
 

@@ -67,15 +67,28 @@ func (s *session) verify(raw, discovery string, ids []string) {
 		fmt.Println(tui.Warn("Verification inconclusive: discovery failed or its output may be truncated."))
 		return
 	}
+	if res.Stderr != "" {
+		fmt.Println(tui.Warn("Verification inconclusive. Discovery reported errors."))
+		return
+	}
 	listed := map[string]bool{}
-	for _, line := range strings.Split(res.Stdout, "\n") {
-		if f := strings.Fields(line); len(f) > 0 {
-			listed[f[0]] = true
+	if res.Stdout != "" {
+		rows, _, err := targets.DockerRows("", res.Stdout)
+		if err != nil {
+			fmt.Println(tui.Warn("Verification inconclusive. Invalid discovery output."))
+			return
+		}
+		for _, row := range rows {
+			listed[row.ID[:12]] = true
 		}
 	}
 	var still []string
 	for _, id := range ids {
-		if listed[id] {
+		if len(id) < 12 {
+			fmt.Println(tui.Warn("Verification inconclusive. Invalid container ID."))
+			return
+		}
+		if listed[id[:12]] {
 			still = append(still, id)
 		}
 	}

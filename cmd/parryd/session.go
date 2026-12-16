@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ type session struct {
 	history        []llm.HistorySnapshot
 	intent         string
 	rows           []targets.Target
+	rowDeadline    time.Time
 	failed         *llm.DiagnosisRequest
 	attempts       int
 	failedCommands map[string]bool
@@ -113,6 +115,7 @@ func (s *session) call(ctx context.Context, w *wire, id json.RawMessage, method 
 }
 
 type review struct {
+	Impact       *core.Impact         `json:"impact,omitempty"`
 	Command      string               `json:"command"`
 	Verdict      safety.SafetyVerdict `json:"verdict"`
 	Mode         string               `json:"mode"`
@@ -148,6 +151,11 @@ func (s *session) review(cmd, route string) (*review, *rpcError) {
 	case v.ApprovalPolicy == safety.PolicyHardBlock || v.BlockedInReadOnlyMode:
 		r.Reason = "blocked by safety policy"
 	case s.mode == "plan":
+		if cmd == r.Command && len(cmd) <= 16<<10 && v.RiskTier != safety.RiskReadOnly {
+			impact := core.Preview(s.cwd, cmd)
+			r.Verdict = impact.ReviewVerdict(v)
+			r.Impact = &impact
+		}
 		r.Reason = "suggestions only"
 	case sandboxed && !s.available:
 		r.Reason = "kernel sandbox unavailable"
@@ -159,8 +167,19 @@ func (s *session) review(cmd, route string) (*review, *rpcError) {
 		r.Reason = "cannot present the exact command for approval"
 	default:
 		s.pending = gate.Bind(route, cmd, sandboxed, v, time.Now())
+		impact := s.pending.Impact()
+		if impact.Status != "" {
+			r.Impact = &impact
+		}
+		if impact.Status == core.Unavailable {
+			s.pending.Revoke()
+			s.pending = nil
+			r.Reason = impact.Reason
+			break
+		}
+		r.Verdict = s.pending.ReviewVerdict(v)
 		r.ApprovalID = s.pending.ID()
-		r.Confirmation = confirmation(v)
+		r.Confirmation = confirmation(r.Verdict)
 		return r, nil
 	}
 	s.record(route, cmd, "", v, false, -1)
@@ -173,6 +192,7 @@ func (s *session) plan(ctx context.Context, prompt string) (any, *rpcError) {
 	if err != nil {
 		return nil, &rpcError{-32003, redact.Scrub(err.Error())}
 	}
+	plan.DryRunCommand = nil // untrusted model hints have no preview authority
 	result := map[string]any{"plan": plan}
 	if plan.NeedsClarification {
 		return result, nil
@@ -181,6 +201,9 @@ func (s *session) plan(ctx context.Context, prompt string) (any, *rpcError) {
 		return nil, invalidParams
 	}
 	cmd, route := *plan.Command, "ai"
+	if !plan.IsTwoPhase && strings.Contains(cmd, targets.Placeholder) {
+		return nil, &rpcError{-32001, "Unresolved target placeholder"}
+	}
 	if plan.IsTwoPhase {
 		// Only the same closed Docker template understood by internal/targets
 		// can produce a discovery approval or bind IDs to a subsequent mutation.
@@ -196,6 +219,10 @@ func (s *session) plan(ctx context.Context, prompt string) (any, *rpcError) {
 }
 
 func (s *session) selectTargets(raw json.RawMessage) (any, *rpcError) {
+	if len(s.rows) > 0 && !time.Now().Before(s.rowDeadline) {
+		s.rows = nil
+		return nil, &rpcError{-32005, "Discovery expired, refresh the preview"}
+	}
 	var ids []string
 	if json.Unmarshal(raw, &ids) != nil || len(ids) == 0 || len(ids) > len(s.rows) {
 		return nil, invalidParams
@@ -277,6 +304,7 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 		return nil, &rpcError{-32002, "Cannot load safety policy"}
 	}
 	v := safety.AnalyzeWithPolicy(cmd, gate.ReadOnly || a.Sandboxed(), gate.Policy)
+	v = a.ReviewVerdict(v)
 	if cmd != a.Command() || p.String("confirmation") != confirmation(v) {
 		s.record(a.Route()+":refused", cmd, a.ID(), v, false, -1)
 		return nil, denied
@@ -287,7 +315,11 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 	}
 	out := &stream{wire: w, id: id, method: "exec.stdout"}
 	errOut := &stream{wire: w, id: id, method: "exec.stderr"}
-	res := exec.RunWithPolicy(ctx, cmd, s.cwd, a.Sandboxed(), s.timeout, out, errOut, gate.Policy)
+	var stdout, stderr io.Writer = out, errOut
+	if a.Route() == "ai_discovery" {
+		stdout, stderr = io.Discard, io.Discard
+	}
+	res := exec.RunWithPolicy(ctx, cmd, s.cwd, a.Sandboxed(), s.timeout, stdout, stderr, gate.Policy)
 	s.recordRun(a, v, res.ExitCode)
 	if out.flush() != nil || errOut.flush() != nil {
 		return nil, &rpcError{-32603, "Stream closed"}
@@ -297,11 +329,15 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 	s.history = s.history[max(0, len(s.history)-5):]
 	result := map[string]any{"exit_code": res.ExitCode, "cwd": redact.Scrub(s.cwd), "canceled": res.Canceled, "timed_out": res.TimedOut}
 	if a.Route() == "ai_discovery" && res.ExitCode == 0 {
+		if res.TimedOut || res.Canceled || res.Stderr != "" {
+			return nil, &rpcError{-32005, "Incomplete discovery output"}
+		}
 		rows, _, err := targets.DockerRows(s.intent, res.Stdout)
 		if err != nil {
 			return nil, &rpcError{-32005, "Invalid or truncated discovery output"}
 		}
 		s.rows = rows
+		s.rowDeadline = time.Now().Add(core.ApprovalTTL)
 		items := make([]map[string]any, 0, len(rows))
 		for _, row := range rows {
 			items = append(items, map[string]any{"id": row.ID, "row": redact.Scrub(row.Row), "over": row.Over})

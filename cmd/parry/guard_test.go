@@ -31,6 +31,17 @@ func TestGuardRequiresConsent(t *testing.T) {
 	}
 }
 
+func TestGuardNonInteractiveReadOnlyDoesNotPanic(t *testing.T) {
+	f := setup(t, "")
+	f.guarded = true
+	if _, a := f.authorize("pwd", "pwd", "ai", ""); a != nil {
+		t.Fatal("non-interactive read-only command received approval")
+	}
+	if len(f.launches) != 0 {
+		t.Fatal("non-interactive read-only command executed")
+	}
+}
+
 func TestGuardRejectsReviewDrift(t *testing.T) {
 	for _, change := range []string{"policy", "target", "cwd", "environment", "invalid", "audit"} {
 		t.Run(change, func(t *testing.T) {

@@ -62,7 +62,7 @@ type Gate struct {
 
 func (g Gate) Bind(route, command string, sandboxed bool, verdict safety.SafetyVerdict, now time.Time) *Approval {
 	return &Approval{
-		snapshot: snapshotLaunch(g.CWD, command, g.Guarded || route != "shell"),
+		snapshot: snapshotLaunch(g.CWD, command, g.Guarded || route != "shell", g.Guarded && verdict.RiskTier != safety.RiskReadOnly),
 		guarded:  g.Guarded, policyDigest: policyDigest(g.Policy),
 		id: newApprovalID(), route: route, cmd: command, cwd: g.CWD, mode: g.ReadOnly,
 		sandboxed: sandboxed, tier: verdict.RiskTier, policy: verdict.ApprovalPolicy, expires: now.Add(ApprovalTTL)}
@@ -80,15 +80,27 @@ func (a *Approval) Revoke() {
 	}
 }
 
-// LiteralTargets lists only the paths checked again before execution.
-func (a *Approval) LiteralTargets() []string {
-	var names []string
-	for _, f := range a.snapshot.files {
-		if !f.executable {
-			names = append(names, f.name)
-		}
+// Impact returns a detached view of the same snapshot Consume validates.
+func (a *Approval) Impact() Impact { return a.snapshot.report() }
+
+// ReviewVerdict can only raise the confirmation requirement. Preserve the
+// underlying AST decision separately for reclassification at consumption.
+func (a *Approval) ReviewVerdict(v safety.SafetyVerdict) safety.SafetyVerdict {
+	if !a.guarded {
+		return v
 	}
-	return names
+	return a.snapshot.impact.ReviewVerdict(v)
+}
+
+// ReviewVerdict applies the same escalation to plan-only and live reviews.
+func (p Impact) ReviewVerdict(v safety.SafetyVerdict) safety.SafetyVerdict {
+	if p.Status == Unavailable {
+		v.ApprovalPolicy = safety.PolicyHardBlock
+	}
+	if v.ApprovalPolicy == safety.PolicyConfirmYN && p.Escalate {
+		v.ApprovalPolicy = safety.PolicyTypeConfirm
+	}
+	return v
 }
 
 // PolicyDigest identifies the effective rule set without recording its contents.
@@ -126,6 +138,7 @@ func (g Gate) Consume(a *Approval, command string, now time.Time) (safety.Safety
 	if policyDigest(g.Policy) != a.policyDigest {
 		return v, ErrVerdictChanged
 	}
+	v = a.ReviewVerdict(v)
 	if g.Guarded || v.RiskTier != safety.RiskReadOnly {
 		if !a.snapshot.matches(g.CWD) {
 			return v, ErrApprovalBinding

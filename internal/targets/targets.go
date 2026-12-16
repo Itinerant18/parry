@@ -26,9 +26,10 @@ const (
 )
 
 var (
-	memoryLimit = regexp.MustCompile(`(?i)\b(?:over|above|more than|greater than)\s+([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?i?b)\b`)
-	memoryUsage = regexp.MustCompile(`(?i)^([0-9]+(?:\.[0-9]+)?)([kmgt]?i?b)$`)
-	containerID = regexp.MustCompile(`^[0-9a-f]{12}(?:[0-9a-f]{52})?$`)
+	memoryLimit   = regexp.MustCompile(`(?i)\b(?:over|above|more than|greater than)\s+([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?i?b)\b`)
+	memoryUsage   = regexp.MustCompile(`(?i)^([0-9]+(?:\.[0-9]+)?)([kmgt]?i?b)$`)
+	containerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`)
+	containerID   = regexp.MustCompile(`^[0-9a-f]{12}(?:[0-9a-f]{52})?$`)
 )
 
 // sanitize strips control and format characters from display text.
@@ -92,10 +93,21 @@ func DockerRows(intent, rows string) (targets []Target, limit string, err error)
 		}
 		limit = limits[0][0]
 	}
-	for _, line := range strings.Split(strings.TrimSpace(rows), "\n") {
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSuffix(rows, "\n"), "\n") {
+		if line != sanitize(line) {
+			return nil, "", errors.New("control character in Docker stats row")
+		}
 		fields := strings.Fields(line)
 		if len(fields) != 5 || !containerID.MatchString(fields[0]) || fields[3] != "/" {
 			return nil, "", errors.New("invalid Docker stats row")
+		}
+		if len(seen) >= 128 || seen[fields[0][:12]] || !containerName.MatchString(fields[1]) {
+			return nil, "", errors.New("ambiguous container identifier or invalid name")
+		}
+		seen[fields[0][:12]] = true
+		if _, err := memoryBytes(memoryUsage.FindStringSubmatch(fields[4])); err != nil {
+			return nil, "", err
 		}
 		used, err := memoryBytes(memoryUsage.FindStringSubmatch(fields[2]))
 		if err != nil {
