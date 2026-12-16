@@ -25,3 +25,6 @@ Thumbs.db
 
 # Local agent tooling state
 .serena/
+
+# Wave Terminal guardsh research artifacts
+/research/

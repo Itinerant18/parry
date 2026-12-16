@@ -69,6 +69,26 @@ On Ubuntu 24.04 / WSL2, install `bubblewrap` for the kernel sandbox
 | `:audit` | Path of the redacted JSONL audit log |
 | `Ctrl+R` | Fuzzy search approved command history |
 
+### Guarded sessions
+
+```bash
+parry --guard --local-only preview-context "list files here"
+parry --guard --local-only
+parry audit verify
+```
+
+Use the first command to inspect the scrubbed planner JSON without sending a
+request. The second starts a standalone read-only shell. Type `:rw` in a
+terminal to enable write proposals. Parry still checks raw commands and asks
+before writes, unknown commands and recognized network clients. Pressing Enter
+declines an approval in guarded mode. `:ro` requires a working OS sandbox
+and `:pty` is disabled. Ordinary sessions retain their raw shell behavior.
+
+`--local-only` restricts the model transport to loopback. You can also set
+`local_only: true` in the user YAML file. Child commands and the local model
+server can still access the network. See [guarded mode](docs/guard.md) for
+review limits, diagnosis consent and audit checkpoint verification.
+
 ### Machine mode
 
 ```bash

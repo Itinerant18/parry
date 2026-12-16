@@ -229,6 +229,15 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 - [x] Headless tests: 23 state and VT tests and 4 worker tests against a scripted socket, plus the existing 9 `parry-rpc` tests. Clippy runs with warnings denied, and fmt and the release build pass.
 - [ ] Not yet built: two-phase target picker, `diagnose.error` card, `??` explain, clipboard paste, a Rust CI job, and 120 fps measurement on real GPU hardware. WSLg used Mesa software rendering.
 
+### Stage 7 - Guarded CLI and shared approval checks
+
+- [x] Add opt-in `--guard` with sandbox-required read-only mode, interactive writes, target checks and fresh policy at launch.
+- [x] Require synced intents for guarded CLI, daemon and MCP launches. Link scrubbed records and verify against an optional saved checkpoint.
+- [x] Add `--local-only`, no-send planner previews, guarded CLI diagnosis consent and repeated-fix rejection.
+- [x] Exercise the [guarded CLI](guard.md) in Linux WSL and cross-compile the Go entry points for macOS arm64.
+- [ ] Measure latency on representative filesystems and exercise interactive approvals on native macOS and over SSH.
+- [ ] Extend command-specific previews and resource checks beyond the documented literal operands and Docker selection.
+
 ## 9. Final Pre-Launch Sign-Off Checklist
 
 | Gate | Verification Command / Check | Target |
