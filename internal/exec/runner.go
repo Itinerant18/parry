@@ -100,7 +100,11 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 		shell = "/bin/sh"
 	}
 	policy := sandbox.Policy{ReadOnly: readOnly, IsolateNetwork: agent}
-	if IsInteractive(command) {
+	// A foreground terminal session owns the keyboard: parry's stdout is the
+	// terminal and parry's group is the terminal's foreground group. Agents,
+	// --json, MCP, parryd and tests never qualify and keep /dev/null stdin.
+	foreground := stdout == os.Stdout && !agent && foregroundTTY(os.Stdin)
+	if IsInteractive(command) || (foreground && wantsTTY(command)) {
 		if stdout != os.Stdout {
 			return failureTo(stderr, cwd, 126, errors.New("interactive command needs a terminal"))
 		}
@@ -133,6 +137,13 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 	}
 	if dirFile != nil {
 		c.ExtraFiles = []*os.File{dirFile}
+	}
+	// Unknown prompts (read, input(), passphrases, CLI wizards) read the real
+	// terminal instead of hitting EOF. Sandboxed runs keep /dev/null: without
+	// bwrap's --new-session (macOS sandbox-exec) a foreground child could
+	// inject keystrokes into parry with TIOCSTI after it exits.
+	if foreground && !readOnly {
+		c.Stdin = os.Stdin
 	}
 	res := runCaptured(ctx, c, stdout, stderr)
 	if dirFile != nil {
@@ -246,6 +257,116 @@ var interactiveBinaries = map[string]bool{
 	"tmux": true, "screen": true,
 }
 
+// ttyPrograms want the whole terminal whenever a person is at it: full-screen
+// TUIs, pagers, debuggers, database clients, AI CLIs and privilege prompts.
+var ttyPrograms = map[string]bool{
+	"emacs": true, "micro": true, "hx": true, "helix": true, "btop": true, "sftp": true,
+	"zellij": true, "fzf": true, "lazygit": true, "lazydocker": true, "k9s": true, "tig": true,
+	"ranger": true, "yazi": true, "mc": true, "vifm": true, "info": true, "gdb": true, "lldb": true,
+	"psql": true, "mysql": true, "mariadb": true, "sqlite3": true, "duckdb": true, "redis-cli": true,
+	"mongosh": true, "usql": true, "claude": true, "codex": true, "aider": true,
+	"sudo": true, "su": true, "passwd": true,
+}
+
+// repls are interactive only without a script, an eval flag or a version or
+// help query: "python3" is a REPL, "python3 x.py" and "python3 -c ..." are not.
+var repls = map[string]bool{
+	"python": true, "python3": true, "ipython": true, "ptpython": true, "node": true, "deno": true,
+	"bun": true, "irb": true, "pry": true, "lua": true, "luajit": true, "ghci": true, "iex": true,
+	"julia": true, "jshell": true, "R": true, "bc": true, "erl": true, "utop": true, "ocaml": true,
+	"bash": true, "zsh": true, "sh": true, "fish": true, "dash": true, "pwsh": true,
+}
+
+var batchFlags = map[string]bool{
+	"-c": true, "-e": true, "-m": true, "-p": true, "-h": true, "-v": true, "-V": true,
+	"--eval": true, "--print": true, "--version": true, "--help": true, "-Command": true, "-File": true,
+}
+
+// wantsTTY extends IsInteractive for a person at a foreground terminal. It
+// only picks the Path B handoff; it never changes the safety verdict.
+// ponytail: first word only, so "env X=1 python3" stays captured (stdin
+// still reaches it); unwrap wrappers here if that matters.
+func wantsTTY(cmd string) bool {
+	if IsInteractive(cmd) {
+		return true
+	}
+	// Piped or redirected input is a script, not a session.
+	if strings.ContainsAny(cmd, "|<>;&`\n") || strings.Contains(cmd, "$(") {
+		return false
+	}
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return false
+	}
+	base, args := filepath.Base(fields[0]), fields[1:]
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	has := func(flags ...string) bool {
+		return slices.ContainsFunc(args, func(a string) bool { return slices.Contains(flags, a) })
+	}
+	switch {
+	case ttyPrograms[base]:
+		return true
+	case base == "php":
+		return has("-a")
+	case (base == "deno" || base == "bun") && sub == "repl":
+		return true
+	case base == "podman" || base == "nerdctl":
+		return IsInteractive("docker " + strings.Join(args, " "))
+	case base == "ollama":
+		return sub == "run" && len(args) == 2
+	case base == "crontab":
+		return has("-e")
+	case base == "npm" || base == "pnpm" || base == "yarn":
+		return sub == "init" && !has("-y", "--yes")
+	case base == "gh":
+		return len(args) >= 2 && args[0] == "auth" && args[1] == "login"
+	case base == "aws":
+		return sub == "configure"
+	case base == "terraform" || base == "tofu":
+		return (sub == "apply" || sub == "destroy") && !has("-auto-approve", "--auto-approve")
+	case base == "git":
+		return gitWantsTTY(args)
+	case !repls[base]:
+		return false
+	}
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") || batchFlags[a] {
+			return false
+		}
+	}
+	return true
+}
+
+func gitWantsTTY(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	rest := args[1:]
+	short := func(letters string) bool {
+		return slices.ContainsFunc(rest, func(a string) bool {
+			return len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], letters)
+		})
+	}
+	long := func(names ...string) bool {
+		return slices.ContainsFunc(rest, func(a string) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return a == n || strings.HasPrefix(a, n+"=") })
+		})
+	}
+	switch args[0] {
+	case "rebase":
+		return short("i") || long("--interactive")
+	case "add":
+		return short("ip") || long("--interactive", "--patch")
+	case "commit":
+		// Without a message source git opens $EDITOR.
+		return !short("mFC") && !long("--message", "--file", "--no-edit", "--reuse-message")
+	}
+	return false
+}
+
 // IsInteractive reports whether cmd needs direct TTY control (Path B).
 func IsInteractive(cmd string) bool {
 	fields := strings.Fields(cmd)
@@ -298,7 +419,16 @@ func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Res
 	out, errOut := &boundedBuffer{max: maxCaptureBytes}, &boundedBuffer{max: maxCaptureBytes}
 	c.Stdout = io.MultiWriter(stdout, out)
 	c.Stderr = io.MultiWriter(stderr, errOut)
-	prepareProcessGroup(c)
+	// With the terminal as stdin, the child's group must own the terminal or
+	// its first read stops it with SIGTTIN. The kernel then delivers Ctrl+C to
+	// that whole group (-pgid) itself instead of to parry.
+	tty := c.Stdin == os.Stdin
+	if tty {
+		restore := startForeground(c, os.Stdin)
+		defer restore()
+	} else {
+		prepareProcessGroup(c)
+	}
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
@@ -312,6 +442,13 @@ func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Res
 	case code := <-done:
 		res.ExitCode = code
 		res.Canceled = code == 130
+		if tty && res.Canceled {
+			// Ctrl+C reached the group directly. Escalate on whatever is left
+			// (SIGTERM +2s, SIGKILL +4s); returns at once if the group is gone.
+			// Security trade-off: a child that ignores SIGINT keeps running,
+			// as in a plain shell; Ctrl+\ (SIGQUIT) still reaches it.
+			terminateProcessGroup(c.Process.Pid)
+		}
 	case <-interrupts:
 		res = interrupted(c.Dir, context.Canceled)
 		terminateProcessGroup(c.Process.Pid)

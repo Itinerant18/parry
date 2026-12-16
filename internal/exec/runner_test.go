@@ -297,3 +297,68 @@ func TestEscalationAfterLeaderExit(t *testing.T) {
 		t.Fatalf("surviving descendant %d: %v", pid, err)
 	}
 }
+
+func TestWantsTTY(t *testing.T) {
+	for _, s := range []string{
+		"python3", "python3 -q", "python -i", "ipython", "node", "node -i", "deno", "deno repl", "bun repl",
+		"irb", "lua", "ghci", "iex", "julia", "jshell", "R", "bc -l", "php -a", "bash", "zsh -l", "sh", "pwsh",
+		"emacs f", "psql -h db", "mysql -u root", "sqlite3 x.db", "redis-cli", "gdb ./a.out", "fzf", "lazygit",
+		"claude", "aider", "sudo apt update", "su -", "passwd", "crontab -e", "npm init", "gh auth login",
+		"aws configure", "terraform apply", "ollama run llama3", "podman run -it alpine sh",
+		"git rebase -i HEAD~3", "git add -p", "git add --patch", "git commit", "git commit --amend",
+		"vim x", "docker exec -it c sh",
+	} {
+		if !wantsTTY(s) {
+			t.Errorf("missing TTY: %q", s)
+		}
+	}
+	for _, s := range []string{
+		"", "python3 x.py", "python3 -c 'print(1)'", "python3 -m http.server", "python3 --version",
+		"node app.js", "node -e 1", "node -v", "sh -c 'echo hi'", "bash script.sh", "pwsh -Command ls",
+		"cat f | python3", "python3 < in.py", "echo 1 | bc", "php x.php", "ruby x.rb",
+		"git commit -m msg", "git commit -am msg", "git commit -F f", "git commit --message=x", "git commit --no-edit --amend",
+		"git add .", "git rebase main", "git status", "npm init -y", "terraform apply -auto-approve", "terraform plan",
+		"ollama run llama3 'hi'", "ollama list", "crontab -l", "gh pr list", "aws s3 ls", "echo python3",
+		"podman ps", "deno run x.ts",
+	} {
+		if wantsTTY(s) {
+			t.Errorf("unexpected TTY: %q", s)
+		}
+	}
+	// The exported predicate drives parryd and --json refusals: keep it narrow.
+	for _, s := range []string{"python3", "sudo ls", "git commit", "sh"} {
+		if IsInteractive(s) {
+			t.Errorf("IsInteractive widened: %q", s)
+		}
+	}
+}
+
+func TestNonTerminalStdinStaysClosed(t *testing.T) {
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = devnull.Close() }()
+	if foregroundTTY(devnull) {
+		t.Fatal("/dev/null treated as a foreground terminal")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
+	if foregroundTTY(r) {
+		t.Fatal("pipe treated as a foreground terminal")
+	}
+	// Captured runs without a terminal keep EOF stdin, so a prompt returns
+	// at once instead of hanging the test (or --json/parryd callers).
+	t.Setenv("SHELL", "/bin/sh")
+	var out bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res := RunTo(ctx, `read x; echo "got:$x"`, t.TempDir(), false, 0, &out, io.Discard)
+	if res.TimedOut || !strings.Contains(out.String(), "got:") {
+		t.Fatalf("read did not see EOF: %+v %q", res, out.String())
+	}
+}

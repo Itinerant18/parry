@@ -179,3 +179,29 @@ func BenchmarkClassify(b *testing.B) {
 		})
 	}
 }
+
+func TestWindowsMuscleMemoryRoutesToShell(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, s := range []string{
+		"cls", "dir /s", "DIR C:\\", "ipconfig /all", "tasklist /v", "taskkill /F /PID 42",
+		"findstr foo bar.txt", "systeminfo", "where python", "Get-ChildItem C:\\Users",
+		"Get-Process chrome", "get-Content notes.txt", "Select-String TODO main.go", "gci src",
+	} {
+		if got := Classify(s); got.Kind != RouteShell || got.Payload != s {
+			t.Errorf("Classify(%q) = %+v, want shell", s, got)
+		}
+	}
+	// English that merely starts with a Windows-ish word stays with the model.
+	for _, s := range []string{
+		"where is the nginx config", "where are my docker volumes", "copy the logs to backup",
+		"start the dev server", "set-up the database", "move old files into archive",
+	} {
+		if got := Classify(s); got.Kind != RouteAI {
+			t.Errorf("Classify(%q) = %s, want ai", s, got.Kind)
+		}
+	}
+	// ? still forces the model.
+	if got := Classify("?ipconfig /all"); got.Kind != RouteAI {
+		t.Errorf("?ipconfig = %s", got.Kind)
+	}
+}

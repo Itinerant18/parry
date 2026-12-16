@@ -593,6 +593,12 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 			}
 			return true
 		}
+		if route == "shell" {
+			// Not a diagnosis: static text, no model call.
+			if h := windowsHint(cmd, res, runtime.GOOS, s.lookPath); h != "" {
+				fmt.Println(tui.Hint(tui.Sanitize(h)))
+			}
+		}
 		if (route != "ai" && route != "ai_fix") || res.Canceled || res.TimedOut || res.ExitCode == 130 || res.ExitCode == 124 {
 			return false
 		}

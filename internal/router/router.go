@@ -111,7 +111,7 @@ func classify(raw string, wait bool) Decision {
 	if j := strings.IndexAny(word, "|&;<>()"); j > 0 {
 		word = word[:j]
 	}
-	if isPathLike(word) || shellWords[word] {
+	if isPathLike(word) || shellWords[word] || isWindowsCommand(word, fields[i+1:]) {
 		return shell
 	}
 	// Pipes, lists, substitutions, variables and flags are shell syntax.
@@ -127,6 +127,51 @@ func classify(raw string, wait bool) Decision {
 
 	// Default fallback: treat as plain English for the AI Planner
 	return ai
+}
+
+// windowsWords are CMD and PowerShell names that are not English. They go to
+// the shell, fail with 127 and get a local POSIX hint, never a model call.
+// "copy", "move", "start" and "type" read as English and are left out.
+var windowsWords = map[string]bool{
+	"cls": true, "dir": true, "ipconfig": true, "tasklist": true, "taskkill": true, "findstr": true,
+	"systeminfo": true, "xcopy": true, "robocopy": true, "setx": true, "md": true, "rd": true,
+	"ren": true, "del": true, "erase": true, "gci": true, "gps": true, "sls": true, "iwr": true,
+	"irm": true, "tnc": true, "pwsh": true, "powershell": true, "powershell.exe": true,
+	"cmd.exe": true, "ver": true,
+}
+
+// psVerbs are approved PowerShell verbs seen in muscle-memory cmdlets.
+var psVerbs = map[string]bool{
+	"get": true, "set": true, "new": true, "remove": true, "copy": true, "move": true, "rename": true,
+	"select": true, "stop": true, "start": true, "invoke": true, "test": true, "out": true,
+	"write": true, "clear": true, "add": true, "import": true, "export": true, "format": true,
+	"measure": true, "sort": true, "where": true, "foreach": true, "convertto": true, "convertfrom": true,
+}
+
+// notProgram follows "where" in English questions: "where is the config".
+var notProgram = map[string]bool{"is": true, "are": true, "am": true, "was": true, "were": true, "do": true, "does": true, "did": true, "can": true, "should": true, "the": true, "my": true}
+
+func isWindowsCommand(word string, args []string) bool {
+	lower := strings.ToLower(word)
+	if windowsWords[lower] {
+		return true
+	}
+	// "where python" looks up a program; longer lines are questions.
+	if lower == "where" {
+		return len(args) == 1 && !notProgram[strings.ToLower(args[0])]
+	}
+	// Verb-Noun cmdlets: Get-ChildItem, Select-String. The capitalized noun
+	// keeps hyphenated English ("set-up the db") on the AI route.
+	verb, noun, ok := strings.Cut(word, "-")
+	if !ok || !psVerbs[strings.ToLower(verb)] || noun == "" || noun[0] < 'A' || noun[0] > 'Z' {
+		return false
+	}
+	for _, r := range noun {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 func isAssignment(f string) bool {

@@ -26,6 +26,14 @@ func fastDiagnosis(cmd string, res exec.Result, sandboxed bool, goos string, loo
 		if bin == "" {
 			return llm.ErrorDiagnosis{}, false
 		}
+		if hint := windowsEquivalent(bin, goos); hint != "" {
+			return llm.ErrorDiagnosis{
+				ErrorCategory:    "windows_command",
+				RootCause:        fmt.Sprintf("%q is a Windows CMD/PowerShell command.", bin),
+				PlainExplanation: "This shell runs POSIX tools (exit 127).",
+				ManualNextSteps:  []string{"Use: " + hint},
+			}, true
+		}
 		return llm.ErrorDiagnosis{
 			ErrorCategory:    "command_not_found",
 			RootCause:        fmt.Sprintf("%q is not installed or not on PATH.", bin),
@@ -68,6 +76,53 @@ func fastDiagnosis(cmd string, res exec.Result, sandboxed bool, goos string, loo
 		}, true
 	}
 	return llm.ErrorDiagnosis{}, false
+}
+
+// windowsEquivalents maps Windows muscle memory to POSIX tools: Linux first,
+// then macOS when it differs. Hints are text only, never run.
+var windowsEquivalents = map[string][2]string{
+	"cls": {"clear"}, "dir": {"ls -la"}, "copy": {"cp"}, "xcopy": {"cp -r"}, "robocopy": {"rsync -a"},
+	"move": {"mv"}, "del": {"rm"}, "erase": {"rm"}, "rd": {"rm -r"}, "md": {"mkdir -p"}, "ren": {"mv"},
+	"where": {"which (or command -v)"}, "findstr": {"grep (or rg)"},
+	"ipconfig": {"ip a", "ifconfig"}, "tasklist": {"ps aux"}, "taskkill": {"kill <pid> or pkill <name>"},
+	"systeminfo": {"uname -a (and lscpu, free -h)", "uname -a (and sw_vers)"}, "ver": {"uname -r", "sw_vers"},
+	"setx": {"export NAME=value (add it to your shell rc to persist)"},
+	"clip": {"xclip -selection clipboard (clip.exe on WSL)", "pbcopy"},
+	"start": {"xdg-open (explorer.exe on WSL)", "open"},
+	"powershell": {"pwsh (or powershell.exe on WSL)"},
+	// PowerShell cmdlets and aliases (case-insensitive).
+	"get-childitem": {"ls -la"}, "gci": {"ls -la"}, "get-content": {"cat"}, "gc": {"cat"},
+	"set-location": {"cd"}, "sl": {"cd"}, "get-location": {"pwd"}, "copy-item": {"cp"},
+	"move-item": {"mv"}, "remove-item": {"rm"}, "select-string": {"grep (or rg)"}, "sls": {"grep (or rg)"},
+	"get-process": {"ps aux"}, "gps": {"ps aux"}, "stop-process": {"kill <pid> or pkill <name>"},
+	"invoke-webrequest": {"curl -LO <url>"}, "iwr": {"curl -LO <url>"},
+	"invoke-restmethod": {"curl -s <url> | jq"}, "irm": {"curl -s <url> | jq"},
+	"test-netconnection": {"nc -zv <host> <port> (or ping)"}, "tnc": {"nc -zv <host> <port> (or ping)"},
+	"get-help": {"man (or tldr)"}, "clear-host": {"clear"}, "get-command": {"command -v"},
+}
+
+func windowsEquivalent(bin, goos string) string {
+	e, ok := windowsEquivalents[strings.TrimSuffix(strings.ToLower(bin), ".exe")]
+	if !ok {
+		return ""
+	}
+	if goos == "darwin" && e[1] != "" {
+		return e[1]
+	}
+	return e[0]
+}
+
+// windowsHint is the local answer for a raw shell command that failed with
+// 127, which never reaches the model.
+func windowsHint(cmd string, res exec.Result, goos string, lookPath func(string) (string, error)) string {
+	if res.ExitCode != 127 {
+		return ""
+	}
+	bin := missingBinary(cmd, lookPath)
+	if h := windowsEquivalent(bin, goos); h != "" {
+		return fmt.Sprintf("%s is a Windows command. Use: %s", bin, h)
+	}
+	return ""
 }
 
 // missingBinary picks the first statically parsed binary that is not on
