@@ -350,7 +350,7 @@ func (ai testAI) DiagnoseError(_ context.Context, r llm.DiagnosisRequest) (llm.E
 	fix := ai.fix
 	if r.FailedCommand == fix {
 		// Exercise both a distinct second suggestion and a cycle back to A.
-		fix = "false"
+		fix = "fa\x27lse\x27 ; # same failure"
 		if ai.fix == "false && true" {
 			fix = "false && echo retry"
 		}

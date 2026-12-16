@@ -12,11 +12,13 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Itinerant18/parry/internal/audit"
 	"github.com/Itinerant18/parry/internal/config"
+	"github.com/Itinerant18/parry/internal/core"
 	"github.com/Itinerant18/parry/internal/exec"
 	"github.com/Itinerant18/parry/internal/llm"
 	"github.com/Itinerant18/parry/internal/redact"
@@ -574,8 +576,8 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 		if fix == "" {
 			return false
 		}
-		failed[strings.TrimSpace(cmd)] = true
-		if failed[fix] {
+		failed[core.DiagnosisKey(cmd)] = true
+		if failed[core.DiagnosisKey(fix)] {
 			verdict := s.analyze(fix, s.readOnly)
 			s.printVerdict(verdict)
 			s.logAudit(raw, "ai_fix", fix, verdict, false, -1, "")
@@ -587,23 +589,25 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 	}
 }
 
-// A failed command may print private data even when its input was harmless.
-// Show quoted output only on request, never as terminal control sequences.
-func (s *session) approveDiagnosis(req llm.DiagnosisRequest) bool {
-	if !s.tty {
+// Show a reversible rendering of the same bytes the adapter will send.
+// Escape terminal controls and bidi markers before asking for consent.
+func diagnosisConsent(req llm.DiagnosisRequest, provider string, out io.Writer, ask func(string) (string, error)) bool {
+	msg, err := req.Message()
+	if err != nil {
 		return false
 	}
-	fmt.Printf("Diagnosis with %s would share the scrubbed command, exit code, system context and output (%d stdout bytes, %d stderr bytes).\n", tui.Sanitize(s.client.Name()), len(req.Stdout), len(req.Stderr))
-	ans, err := s.readLine("Send for diagnosis? [y/N/v to view] ", false)
-	if err != nil || !s.tty {
+	if _, err = fmt.Fprintf(out, "Diagnosis with %s. Scrubbed user message (%d bytes, Go-quoted)\n%s\n", tui.Sanitize(provider), len(msg), strconv.QuoteToASCII(msg)); err != nil {
 		return false
 	}
-	if strings.EqualFold(strings.TrimSpace(ans), "v") {
-		fmt.Printf("Command %q\nExit %d\nContext %q\nStdout %q\nStderr %q\n", req.FailedCommand, req.ExitCode, fmt.Sprint(req.Env), req.Stdout, req.Stderr)
-		ans, err = s.readLine("Send for diagnosis? [y/N] ", false)
-	}
+	ans, err := ask("Send this message for diagnosis? [y/N] ")
 	ans = strings.ToLower(strings.TrimSpace(ans))
-	return err == nil && s.tty && (ans == "y" || ans == "yes")
+	return err == nil && (ans == "y" || ans == "yes")
+}
+
+func (s *session) approveDiagnosis(req llm.DiagnosisRequest) bool {
+	return s.tty && diagnosisConsent(req, s.client.Name(), os.Stdout, func(prompt string) (string, error) {
+		return s.readLine(prompt, false)
+	}) && s.tty
 }
 
 func (s *session) diagnose(cmd string, res exec.Result, sandboxed bool) string {

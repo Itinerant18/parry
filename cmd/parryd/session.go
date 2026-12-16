@@ -232,7 +232,7 @@ func (s *session) diagnose(ctx context.Context) (any, *rpcError) {
 	result := map[string]any{"diagnosis": d}
 	if d.IsAutoFixable && d.SuggestedFixCommand != nil {
 		cmd := strings.TrimSpace(*d.SuggestedFixCommand)
-		if cmd != "" && !s.failedCommands[cmd] {
+		if cmd != "" && !s.failedCommands[core.DiagnosisKey(cmd)] {
 			r, e := s.review(cmd, "ai_fix")
 			result["review"] = r
 			return result, e
@@ -312,7 +312,7 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 		if s.failedCommands == nil {
 			s.failedCommands = map[string]bool{}
 		}
-		s.failedCommands[strings.TrimSpace(cmd)] = true
+		s.failedCommands[core.DiagnosisKey(cmd)] = true
 		s.failed = &llm.DiagnosisRequest{FailedCommand: cmd, ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env()}
 	}
 	result["can_diagnose"] = s.failed != nil

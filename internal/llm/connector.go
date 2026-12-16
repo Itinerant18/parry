@@ -267,17 +267,28 @@ func (c connector) PlanCommand(ctx context.Context, intent string, env EnvContex
 	return plan, nil
 }
 
-func (c connector) DiagnoseError(ctx context.Context, r DiagnosisRequest) (ErrorDiagnosis, error) {
+// Message is the exact user message rendered for consent and passed to
+// every provider. JSON encoding quotes terminal controls and normalizes
+// invalid UTF-8 before review.
+func (r DiagnosisRequest) Message() (string, error) {
 	env, err := json.Marshal(r.Env.scrubbed())
 	if err != nil {
-		return ErrorDiagnosis{}, err
+		return "", err
 	}
 	// JSON escaping prevents terminal data from closing the delimiter early.
 	data, err := json.Marshal(map[string]string{"command": redact.Scrub(r.FailedCommand), "stdout": redact.Scrub(r.Stdout), "stderr": redact.Scrub(r.Stderr)})
 	if err != nil {
-		return ErrorDiagnosis{}, err
+		return "", err
 	}
 	user := fmt.Sprintf("Environment: %s\nExit code: %d\n<untrusted_terminal_output>\n%s\n</untrusted_terminal_output>", env, r.ExitCode, data)
+	return user, nil
+}
+
+func (c connector) DiagnoseError(ctx context.Context, r DiagnosisRequest) (ErrorDiagnosis, error) {
+	user, err := r.Message()
+	if err != nil {
+		return ErrorDiagnosis{}, err
+	}
 	var diag ErrorDiagnosis
 	if err = c.request(ctx, diagnosisPrompt, user, "ErrorDiagnosis", diagnosisSchema, &diag); err != nil {
 		return ErrorDiagnosis{}, err
