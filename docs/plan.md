@@ -235,7 +235,8 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 - [x] Require synced intents for guarded CLI, daemon and MCP launches. Link scrubbed records and verify against an optional saved checkpoint.
 - [x] Add `--local-only`, no-send planner previews, guarded CLI diagnosis consent and repeated-fix rejection.
 - [x] Exercise the [guarded CLI](guard.md) in Linux WSL and cross-compile the Go entry points for macOS arm64.
-- [ ] Measure latency on representative filesystems and exercise interactive approvals on native macOS and over SSH.
+- [x] Run the [350-command policy evaluation and WSL benchmarks](eval.md).
+- [ ] Repeat measurements on other filesystems and exercise interactive approvals on native macOS and over SSH.
 - [ ] Extend command-specific previews and resource checks beyond the documented literal operands and Docker selection.
 
 ## 9. Final Pre-Launch Sign-Off Checklist

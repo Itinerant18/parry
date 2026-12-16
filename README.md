@@ -87,7 +87,8 @@ and `:pty` is disabled. Ordinary sessions retain their raw shell behavior.
 `--local-only` restricts the model transport to loopback. You can also set
 `local_only: true` in the user YAML file. Child commands and the local model
 server can still access the network. See [guarded mode](docs/guard.md) for
-review limits, diagnosis consent and audit checkpoint verification.
+review limits, diagnosis consent and audit checkpoint verification. The
+[guard evaluation](docs/eval.md) reports classification errors and latency.
 
 ### Machine mode
 
