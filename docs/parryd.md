@@ -1,6 +1,8 @@
 # parryd Unix socket API
 
-Stage 6A provides a foreground Go daemon for Linux, WSL2 Ubuntu and macOS. The Rust GUI remains deferred. Build it separately from the CLI.
+The Linux and macOS release archives include the optional foreground daemon.
+On Linux, WSL2 Ubuntu or macOS, run `./parryd` from the extracted archive.
+To build and start the daemon from source, use the following commands.
 
 ```sh
 make daemon
@@ -40,11 +42,17 @@ For a raw command, send the following request.
 {"jsonrpc":"2.0","id":1,"method":"safety.analyze","params":{"command":"pwd"}}
 ```
 
-Display the returned review. If it has an `approval_id`, ask for confirmation. A read or mutation requires `yes`. Destructive and unknown commands require the literal `CONFIRM`. An AST policy of `auto_allow` still requires consent over RPC. Never copy the response's `confirmation` field as proof of consent. After approval use the actual ID on the **same connection**.
+Display the returned review. If it has an `approval_id`, ask for confirmation. Ordinary reads and bounded low-impact mutations require `yes`. Destructive, unknown and elevated reviews require the literal `CONFIRM`. An AST policy of `auto_allow` still requires consent over RPC. Never copy the response's `confirmation` field as proof of consent. After approval use the actual ID on the **same connection**.
 
 ```json
 {"jsonrpc":"2.0","id":2,"method":"exec.run","params":{"command":"pwd","approval_id":"<approval_id from review>","confirmation":"yes"}}
 ```
+
+Mutation reviews can include an `impact` object with `status`, nullable `count`,
+scrubbed `items` and an optional `reason` or local `dry_run_hint`. Display
+untrusted names as escaped data. Follow the returned verdict and required
+confirmation even if the list is partial. Plan mode never grants approval.
+See [blast-radius preview](guard.md#blast-radius-preview).
 
 A review lasts 60 seconds and is single-use. New reviews supersede earlier ones. Changes to command, mode, directory, sandbox requirements or safety classification invalidate approval. An unsuccessful attempt can consume it. To cancel, disconnect or request a new review. Do not retry a disconnected write blindly, as it may already have run.
 
@@ -59,7 +67,7 @@ Example server messages for a successful run follow.
 
 ## Multi-step flows
 
-For two-phase Docker stops, review and approve the sandboxed `docker stats` preview returned by `planner.plan`. The successful run returns rows with `id`, `row` and `over` fields. Send only selected IDs to `safety.analyze` via `targets`. Parry validates membership, rejects duplicates, shell-quotes IDs, assembles the stop command and returns a fresh review. No mutation is implicit. Unsupported templates and malformed or truncated previews cannot advance.
+For two-phase Docker stops, review and approve the sandboxed `docker stats` preview returned by `planner.plan`. Discovery suppresses raw streams and rejects incomplete or ambiguous output. Select targets within 60 seconds. The successful run returns rows with `id`, `row` and `over` fields. Send only selected IDs to `safety.analyze` via `targets`. Parry validates membership, rejects duplicates, shell-quotes IDs, assembles the stop command and returns a fresh review. No mutation is implicit. Unsupported templates and malformed or truncated previews cannot advance.
 
 For errors, call `diagnose.error` only when `can_diagnose` is true. The daemon uses the captured, scrubbed failure and the existing untrusted-output prompt boundary. It allows at most two diagnosis attempts, each following a separate failed execution. Raw commands, discovery, cancellations, exit 130 and timeout 124 are ineligible. Repeated fixes receive no approval.
 

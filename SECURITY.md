@@ -9,18 +9,20 @@ it guarantees, what it does not, and how to report a problem.
 
 | Version | Supported |
 | :--- | :--- |
+| `v0.4.0` | Current release |
 | `v0.2.x` | Yes |
 | `< v0.2` | No (please upgrade) |
 
 ## Local daemon preview
 
-The optional [source-built daemon](docs/parryd.md) accepts connections from
+The optional [daemon](docs/parryd.md) accepts connections from
 the same effective user ID on a private Unix socket. **Any process running
 as that user can send confirmations.** Run only trusted clients and never
 forward the socket into an untrusted environment. The filesystem sandbox
 leaves local sockets and networking reachable. Setting `read_only: true`
 in your user configuration prevents RPC clients from enabling write mode.
-The published v0.2.0 CLI does not start a daemon.
+Release archives include both binaries. The CLI runs independently.
+Start `parryd` separately if you need RPC.
 
 ## Reporting a vulnerability
 
@@ -97,9 +99,11 @@ lands with red-team tests (see `CONTRIBUTING.md`).
 These are deliberate trade-offs; please do not report them as vulnerabilities
 unless you find a way around the stated behavior.
 
-- **Raw commands you type run without a prompt in `[RW]`** (unless
-  hard-blocked), as in any shell. Approvals apply to model-proposed commands,
-  rollbacks and fixes; `:ro` blocks everything that is not read-only.
+- **Ordinary sessions** pass raw commands through in `[RW]` unless hard-blocked.
+  [Guarded sessions](docs/guard.md) start read-only and require interactive
+  approval for raw writes, unknown commands and recognized network clients
+  in `[RW]`. Preview counts cover supported direct targets. Recursive changes
+  and live remote identity can remain unknown.
 - **The sandbox does not isolate the network.** `--auto-read` therefore never
   auto-runs network clients (`curl`, `dig`, `ping`, `nc`, `ssh`, …); they fall
   back to `[Y/n]`.

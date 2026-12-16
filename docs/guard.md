@@ -14,6 +14,61 @@ raw commands without a model running. Use `!pwd` to force shell routing.
 | Two-phase Docker stop | Approve the supported discovery command, select targets and review the final command. Post-run verification asks separately. |
 | AI failure | Local diagnoses do not send data. Before model diagnosis, review the quoted, scrubbed user message. Enter declines. A fix always needs a fresh review. Two attempts maximum. Repeated normalized commands in that chain are skipped. |
 
+## Blast-radius preview
+
+```bash
+parry preview 'rm -- *.log'
+parry preview --json 'cp report.txt archive/'
+parry preview 'git clean -fd'
+```
+
+Quote the entire command so the caller's shell passes it intact. Preview uses
+guarded read/write rules and reads metadata and bounded directory listings.
+It runs no child command, makes no model request, writes no audit entry and
+issues no approval. A live review always takes a fresh snapshot. In the shell,
+use `:plan` and `!` to inspect raw input without asking the model.
+
+| Status | Meaning |
+| --- | --- |
+| `bounded` | `count` is the number of distinct direct target names in the estimate. A removal glob with no matches can return `0`. A named missing file still counts as an operand. |
+| `unknown` | `count` is `null`. Visible paths can be partial. Examples include recursive operations, unsupported flags, compound shell syntax and dynamic operands. |
+| `unavailable` | Required checks failed, for example due to a scan limit, malformed syntax or a wildcard match that could be interpreted as an option. Guarded execution is refused. |
+
+The JSON response includes `risk_tier`, `approval_policy`, `impact` and
+`executed: false`. A successful preview exits 0 even when approval would be
+required. Usage errors exit 2. A hard block or unavailable preview exits 3.
+Always check the policy. The preview cannot authorize a later launch.
+
+The display shows up to eight scrubbed names. Guarded mutations with more
+than eight direct targets or unknown scope require `CONFIRM`. Existing
+destructive and unknown-command confirmation rules still apply. A failed
+display cancels the guarded CLI review. Ordinary interactive shell passthrough
+keeps its existing approval rules.
+
+| Supported form | Direct effects and limits |
+| --- | --- |
+| Simple `rm`, `unlink`, `rmdir`, `touch`, `mkdir`, `chmod` and `chown` | Show paths and entry types. Permission modes and owner names are excluded. Recursive contents and `mkdir -p` parent creation are unknown. |
+| Simple `cp` and `mv` | Count writes at destinations, including a derived filename inside an existing directory. A move includes its source. The derived path is rechecked before launch. |
+| Simple file output redirection | Distinguish append and overwrite for selected producers including `echo`, `printf` and `cat`. The estimate describes direct targets only. |
+| `docker stop/start/restart/rm/kill` and `kill` | Count explicit container identifiers or positive PIDs. Liveness, PID reuse, remote identity, daemon configuration and indirect service effects remain unverified. |
+| `git clean -f`, `-df` or `-fd` | Show a fixed local dry-run hint without invoking Git. The affected count stays unknown. Model-supplied dry-run commands are omitted. |
+
+The estimate is a bounded list of candidate names. Aliases, hard links,
+filesystem changes, shell options, application configuration and hidden
+side effects can change what happens. No target file contents are read or hashed.
+Neither a count of zero nor a dry-run hint relaxes the safety decision.
+
+### Docker discovery
+
+Guarded discovery captures output before rendering rows. The fixed stats
+format must validate in full. Duplicate or ambiguous ID prefixes, malformed
+names or memory units, control characters, stderr, truncation and more than
+128 rows prevent selection. Select within 60 seconds, then review the exact
+assembled command under its own 60-second deadline. Invalid or duplicate
+picker selections are rejected. Post-run verification reports malformed
+output as inconclusive. A successful empty listing means the selected IDs
+are no longer listed. It cannot establish the cause of their disappearance.
+
 ## What leaves the process
 
 ```bash

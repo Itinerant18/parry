@@ -32,6 +32,13 @@ A scripted terminal demo lives in [`docs/demo.tape`](docs/demo.tape) (render it 
 
 ## Quickstart
 
+The [v0.4.0 downloads](https://github.com/Itinerant18/parry/releases/tag/v0.4.0)
+include Linux and macOS archives for amd64 and arm64. Match the archive to
+your system, check its SHA-256 against `checksums.txt`, and extract it.
+Run `./parry --version` from the extracted directory or put `parry` on
+your PATH. The CLI works on its own. You can also install it
+from source.
+
 ```bash
 # 1. Local model (optional but recommended)
 ollama serve &
@@ -89,6 +96,19 @@ and `:pty` is disabled. Ordinary sessions retain their raw shell behavior.
 server can still access the network. See [guarded mode](docs/guard.md) for
 review limits, diagnosis consent and audit checkpoint verification. The
 [guard evaluation](docs/eval.md) reports classification errors and latency.
+
+### Estimate a command's blast radius
+
+```bash
+parry preview 'rm -- *.log'
+parry preview --json 'cp report.txt archive/'
+```
+
+Pass the complete shell command as one quoted argument. Parry inspects the
+local filesystem without running the command or calling a model. Guarded
+reviews recheck the same targets at launch. Unknown impact and more than eight
+direct targets require typed confirmation for mutations. See the
+[preview rules and limits](docs/guard.md#blast-radius-preview).
 
 ### Machine mode
 
@@ -195,12 +215,12 @@ local files. Execution requires a working kernel sandbox.
 
 ## Headless daemon preview
 
-From a source checkout on Linux, WSL2 Ubuntu or macOS, run `make daemon`
-and then `./parryd`. The optional daemon accepts newline-delimited JSON-RPC
+Run `./parryd` from the extracted archive to start the optional daemon.
+From a source checkout, build it first with `make daemon`.
+The daemon accepts newline-delimited JSON-RPC
 on `~/.parry/parryd.sock`. Each session starts read-only. Use only trusted
 local clients because processes running as your user can submit approvals.
-See the [protocol and example session](docs/parryd.md). The published
-v0.2.0 archives contain the CLI only.
+See the [protocol and example session](docs/parryd.md).
 
 ## Architecture
 
