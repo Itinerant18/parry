@@ -32,6 +32,8 @@ var version = "dev"
 type session struct {
 	cwd                string
 	readOnly, planOnly bool
+	guarded            bool
+	loadPolicy         func(string) (config.Loaded, error)
 	timeout            time.Duration
 	client             llm.Connector
 	model              string
@@ -152,11 +154,18 @@ func main() {
 	// for the banner, :ro and mandatory two-phase discovery.
 	name, available := exec.SandboxAvailable()
 	s := &session{
-		cwd: cwd, readOnly: opts.readOnly, timeout: time.Duration(opts.timeout) * time.Second,
+		loadPolicy: config.Load, cwd: cwd, readOnly: opts.readOnly, timeout: time.Duration(opts.timeout) * time.Second,
 		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available,
-		run: exec.Run, capture: capture, auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
+		auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
 		policy: conf.Policy, repoTools: conf.RepoTools, repoConfig: conf.RepoPath,
 		gitCWD: cwd,
+	}
+	// Keep the final runner check on the same policy as the launch gate.
+	s.run = func(ctx context.Context, command, dir string, ro bool, timeout time.Duration) exec.Result {
+		return exec.RunWithPolicy(ctx, command, dir, ro, timeout, os.Stdout, os.Stderr, s.policy)
+	}
+	s.capture = func(ctx context.Context, command, dir string, ro bool, timeout time.Duration) exec.Result {
+		return exec.RunWithPolicy(ctx, command, dir, ro, timeout, io.Discard, io.Discard, s.policy)
 	}
 	if opts.autoRead {
 		s.setAutoRead(true)
@@ -780,9 +789,4 @@ func (s *session) logEntry(e audit.Entry) {
 	if err := s.auditLogger.Log(e); err != nil {
 		fmt.Fprintln(os.Stderr, "Unable to append audit entry:", err)
 	}
-}
-
-// capture runs a command with output discarded (bounded tails still kept).
-func capture(ctx context.Context, cmd, cwd string, readOnly bool, timeout time.Duration) exec.Result {
-	return exec.RunTo(ctx, cmd, cwd, readOnly, timeout, io.Discard, io.Discard)
 }

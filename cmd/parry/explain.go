@@ -238,6 +238,8 @@ func (s *session) helpText(bin string) (string, string) {
 		return "", "help probes are skipped in :plan"
 	case !s.hasSandbox:
 		return "", "no OS kernel sandbox for the help probe"
+	case s.guarded && agentNetwork(bin):
+		return "", "guard skips network client help probes"
 	case s.lookPath == nil:
 		return "", "PATH lookup unavailable"
 	}
@@ -253,6 +255,9 @@ func (s *session) helpText(bin string) (string, string) {
 	v := safety.Analyze(probe, true)
 	if v.RiskTier != safety.RiskReadOnly || v.ApprovalPolicy == safety.PolicyHardBlock {
 		return "", "its --help probe is " + string(v.RiskTier) + " under AST policy"
+	}
+	if err := s.refreshPolicy(); err != nil {
+		return "", err.Error()
 	}
 	a := s.grant("explain_help", probe, true, v)
 	res, err := s.execute(a, probe, time.Second, true)

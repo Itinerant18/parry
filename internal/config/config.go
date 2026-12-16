@@ -136,6 +136,14 @@ func Load(cwd string) (Loaded, error) {
 	return l, nil
 }
 
+// GuardedPolicy keeps project path protections but never accepts a
+// repository's request to reduce typed confirmation to yes/no.
+func (l Loaded) GuardedPolicy() safety.Policy {
+	p := l.Policy
+	p.PromptTools = nil
+	return p
+}
+
 // FindRepoFile returns the nearest .parry.yaml from cwd up to the git
 // repository root. Outside a git repository there is no repo config, so a
 // stray /tmp/.parry.yaml never applies.

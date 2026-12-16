@@ -34,6 +34,12 @@ func (s *session) clock() time.Time {
 // streaming it. Every launch, including discovery, verification and help
 // probes, goes through here.
 func (s *session) execute(a *approval, cmd string, timeout time.Duration, quiet bool) (exec.Result, error) {
+	if s.planOnly {
+		return exec.Result{}, errors.New("plan mode cannot execute commands")
+	}
+	if err := s.refreshPolicy(); err != nil {
+		return exec.Result{}, err
+	}
 	v, err := s.gate().Consume(a, cmd, s.clock())
 	if err != nil {
 		return exec.Result{}, err
@@ -108,10 +114,30 @@ func (s *session) autoReadOK(v safety.SafetyVerdict) bool {
 	return ok
 }
 
+// Refresh only policy. The configured provider, model and credentials belong
+// to the session and cannot be changed by entering another repository.
+func (s *session) refreshPolicy() error {
+	if s.loadPolicy == nil {
+		return nil
+	}
+	cfg, err := s.loadPolicy(s.cwd)
+	if err != nil || (s.guarded && len(cfg.Warnings) > 0) {
+		return errors.New("cannot load safety policy for this directory")
+	}
+	s.policy, s.repoTools, s.repoConfig = cfg.Policy, cfg.RepoTools, cfg.RepoPath
+	if s.guarded {
+		s.policy = cfg.GuardedPolicy()
+	}
+	return nil
+}
+
 // analyze is safety.Analyze with the configured policy (user plus repo
 // additions). The policy can only lift unknown binaries and add protected
 // paths; see safety.Policy.
 func (s *session) analyze(cmd string, readOnly bool) safety.SafetyVerdict {
+	if err := s.refreshPolicy(); err != nil {
+		return safety.SafetyVerdict{RiskTier: safety.RiskUnknownEscalated, ApprovalPolicy: safety.PolicyHardBlock, Reasons: []string{err.Error()}}
+	}
 	return safety.AnalyzeWithPolicy(cmd, readOnly, s.policy)
 }
 
