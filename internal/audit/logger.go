@@ -16,6 +16,10 @@ import (
 
 // Entry represents a single redacted session event persisted to ~/.parry/audit.jsonl.
 type Entry struct {
+	Version      int                  `json:"schema_version,omitempty"`
+	Previous     string               `json:"previous_record_hash,omitempty"`
+	RecordHash   string               `json:"record_hash,omitempty"`
+	PolicyDigest string               `json:"policy_digest,omitempty"`
 	Decision     string               `json:"decision,omitempty"`
 	Timestamp    string               `json:"timestamp"`
 	UserInput    string               `json:"user_input"`
@@ -71,7 +75,20 @@ func scrubList(items []string) []string {
 
 // Log scrubs secrets and appends an audit entry.
 func (l *Logger) Log(e Entry) error {
+	return l.appendEntry(e, false)
+}
+
+// LogIntent must reach storage before execution. A missing logger is an
+// error even if the caller normally treats observational logging as optional.
+func (l *Logger) LogIntent(e Entry) error {
+	return l.appendEntry(e, true)
+}
+
+func (l *Logger) appendEntry(e Entry, durable bool) error {
 	if l == nil || l.Path == "" {
+		if durable {
+			return errors.New("audit log unavailable")
+		}
 		return nil
 	}
 	if e.Timestamp == "" {
@@ -87,16 +104,15 @@ func (l *Logger) Log(e Entry) error {
 	e.Verdict.Reasons = scrubList(e.Verdict.Reasons)
 	e.Verdict.DetectedHazards = scrubList(e.Verdict.DetectedHazards)
 
-	line, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
 	f, err := openAuditFile(l.Path)
 	if err != nil {
 		return err
 	}
 	if err = f.Chmod(0o600); err == nil {
-		_, err = f.Write(append(line, '\n'))
+		err = appendLinked(f, e, durable)
+	}
+	if err == nil && durable {
+		err = f.Sync()
 	}
 	return errors.Join(err, f.Close())
 }

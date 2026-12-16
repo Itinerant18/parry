@@ -84,6 +84,27 @@ func main() {
 	// Agent entry points must not initialize providers, the REPL or a PTY.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "audit":
+			if (len(os.Args) != 3 && len(os.Args) != 4) || os.Args[2] != "verify" {
+				fmt.Fprintln(os.Stderr, "usage: parry audit verify [previous-checkpoint]")
+				os.Exit(exitUsage)
+			}
+			checkpoint := ""
+			if len(os.Args) == 4 {
+				checkpoint = os.Args[3]
+			}
+			logger, err := audit.NewDefaultLogger()
+			if err == nil {
+				var count, legacy int
+				var head string
+				count, legacy, head, err = logger.Verify(checkpoint)
+				if err == nil {
+					fmt.Printf("Verified %d linked records. Skipped %d legacy records.\nCheckpoint %s\n", count, legacy, head)
+					return
+				}
+			}
+			fmt.Fprintln(os.Stderr, "parry audit:", err)
+			os.Exit(exitDenied)
 		case "check":
 			os.Exit(check(os.Args[2:], os.Stdin, os.Stdout))
 		case "mcp":

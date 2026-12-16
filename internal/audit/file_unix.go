@@ -8,9 +8,19 @@ import (
 	"syscall"
 )
 
+// The lock spans reading the predecessor, appending the record and syncing
+// a mandatory intent. Closing this descriptor releases the lock.
+func lockLog(f *os.File, write bool) error {
+	mode := syscall.LOCK_SH
+	if write {
+		mode = syscall.LOCK_EX
+	}
+	return syscall.Flock(int(f.Fd()), mode)
+}
+
 // Reject symbolic links at open time and never block on a substituted FIFO.
 func openAuditFile(path string) (*os.File, error) {
-	flags := os.O_CREATE | os.O_APPEND | os.O_WRONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	flags := os.O_CREATE | os.O_APPEND | os.O_RDWR | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 	f, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		return nil, err
