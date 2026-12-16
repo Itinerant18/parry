@@ -308,7 +308,7 @@ func TestWantsTTY(t *testing.T) {
 		"git rebase -i HEAD~3", "git add -p", "git add --patch", "git commit", "git commit --amend",
 		"vim x", "docker exec -it c sh",
 	} {
-		if !wantsTTY(s) {
+		if !WantsTTY(s) {
 			t.Errorf("missing TTY: %q", s)
 		}
 	}
@@ -321,7 +321,7 @@ func TestWantsTTY(t *testing.T) {
 		"ollama run llama3 'hi'", "ollama list", "crontab -l", "gh pr list", "aws s3 ls", "echo python3",
 		"podman ps", "deno run x.ts",
 	} {
-		if wantsTTY(s) {
+		if WantsTTY(s) {
 			t.Errorf("unexpected TTY: %q", s)
 		}
 	}
@@ -360,5 +360,19 @@ func TestNonTerminalStdinStaysClosed(t *testing.T) {
 	res := RunTo(ctx, `read x; echo "got:$x"`, t.TempDir(), false, 0, &out, io.Discard)
 	if res.TimedOut || !strings.Contains(out.String(), "got:") {
 		t.Fatalf("read did not see EOF: %+v %q", res, out.String())
+	}
+}
+
+func TestWantsTTYOneShotClients(t *testing.T) {
+	for _, s := range []string{"psql mydb", "psql -h db -U me", "sqlite3 x.db", "redis-cli -h host", "gdb -p 123", "su -c ls", "sudo -e /etc/hosts", "claude", "gemini", "opencode"} {
+		if !WantsTTY(s) {
+			t.Errorf("missing TTY: %q", s)
+		}
+	}
+	// One-shot queries keep capture and the AI timeout.
+	for _, s := range []string{"psql -c 'select 1'", "psql --command=x", "mysql -e x", "sqlite3 x.db 'select 1'", "duckdb x.db q", "redis-cli ping", "redis-cli -h host ping", "claude -p hi", "codex exec fix", "aider --message x", "mongosh --eval 1"} {
+		if WantsTTY(s) {
+			t.Errorf("unexpected TTY: %q", s)
+		}
 	}
 }

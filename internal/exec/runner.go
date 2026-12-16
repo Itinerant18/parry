@@ -104,7 +104,7 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 	// terminal and parry's group is the terminal's foreground group. Agents,
 	// --json, MCP, parryd and tests never qualify and keep /dev/null stdin.
 	foreground := stdout == os.Stdout && !agent && foregroundTTY(os.Stdin)
-	if IsInteractive(command) || (foreground && wantsTTY(command)) {
+	if IsInteractive(command) || (foreground && WantsTTY(command)) {
 		if stdout != os.Stdout {
 			return failureTo(stderr, cwd, 126, errors.New("interactive command needs a terminal"))
 		}
@@ -258,14 +258,17 @@ var interactiveBinaries = map[string]bool{
 }
 
 // ttyPrograms want the whole terminal whenever a person is at it: full-screen
-// TUIs, pagers, debuggers, database clients, AI CLIs and privilege prompts.
+// TUIs, file managers, pagers and debuggers.
 var ttyPrograms = map[string]bool{
 	"emacs": true, "micro": true, "hx": true, "helix": true, "btop": true, "sftp": true,
 	"zellij": true, "fzf": true, "lazygit": true, "lazydocker": true, "k9s": true, "tig": true,
 	"ranger": true, "yazi": true, "mc": true, "vifm": true, "info": true, "gdb": true, "lldb": true,
+}
+
+// clients are database and AI CLIs: sessions unless given a one-shot query.
+var clients = map[string]bool{
 	"psql": true, "mysql": true, "mariadb": true, "sqlite3": true, "duckdb": true, "redis-cli": true,
-	"mongosh": true, "usql": true, "claude": true, "codex": true, "aider": true,
-	"sudo": true, "su": true, "passwd": true,
+	"mongosh": true, "usql": true, "claude": true, "codex": true, "aider": true, "gemini": true, "opencode": true,
 }
 
 // repls are interactive only without a script, an eval flag or a version or
@@ -277,16 +280,36 @@ var repls = map[string]bool{
 	"bash": true, "zsh": true, "sh": true, "fish": true, "dash": true, "pwsh": true,
 }
 
+// oneShotFlags turn a TUI client into a batch command: psql -c, mysql -e,
+// claude -p, aider --message.
+var oneShotFlags = map[string]bool{
+	"-c": true, "-e": true, "-f": true, "-p": true, "--command": true, "--execute": true,
+	"--file": true, "--print": true, "--eval": true, "--message": true, "-m": true, "--batch": true,
+	"--version": true, "--help": true,
+}
+
+// positionals counts arguments that are neither flags nor a flag's value.
+// ponytail: guesses that a flag before a bare word takes it as a value.
+func positionals(args []string) int {
+	n := 0
+	for k, a := range args {
+		if !strings.HasPrefix(a, "-") && (k == 0 || !strings.HasPrefix(args[k-1], "-")) {
+			n++
+		}
+	}
+	return n
+}
+
 var batchFlags = map[string]bool{
 	"-c": true, "-e": true, "-m": true, "-p": true, "-h": true, "-v": true, "-V": true,
 	"--eval": true, "--print": true, "--version": true, "--help": true, "-Command": true, "-File": true,
 }
 
-// wantsTTY extends IsInteractive for a person at a foreground terminal. It
+// WantsTTY extends IsInteractive for a person at a foreground terminal. It
 // only picks the Path B handoff; it never changes the safety verdict.
 // ponytail: first word only, so "env X=1 python3" stays captured (stdin
 // still reaches it); unwrap wrappers here if that matters.
-func wantsTTY(cmd string) bool {
+func WantsTTY(cmd string) bool {
 	if IsInteractive(cmd) {
 		return true
 	}
@@ -307,6 +330,18 @@ func wantsTTY(cmd string) bool {
 		return slices.ContainsFunc(args, func(a string) bool { return slices.Contains(flags, a) })
 	}
 	switch {
+	case base == "sudo" || base == "su" || base == "passwd":
+		// Password prompts open /dev/tty, which captured runs do not have.
+		return true
+	case (base == "sqlite3" || base == "duckdb") && positionals(args) > 1,
+		base == "redis-cli" && positionals(args) > 0,
+		(base == "codex" || base == "gemini") && sub == "exec":
+		return false // One-shot query: keep capture and the AI timeout.
+	case clients[base]:
+		return !slices.ContainsFunc(args, func(a string) bool {
+			name, _, _ := strings.Cut(a, "=")
+			return oneShotFlags[name]
+		})
 	case ttyPrograms[base]:
 		return true
 	case base == "php":
@@ -419,13 +454,10 @@ func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Res
 	out, errOut := &boundedBuffer{max: maxCaptureBytes}, &boundedBuffer{max: maxCaptureBytes}
 	c.Stdout = io.MultiWriter(stdout, out)
 	c.Stderr = io.MultiWriter(stderr, errOut)
-	// With the terminal as stdin, the child's group must own the terminal or
-	// its first read stops it with SIGTTIN. The kernel then delivers Ctrl+C to
-	// that whole group (-pgid) itself instead of to parry.
-	tty := c.Stdin == os.Stdin
-	if tty {
-		restore := startForeground(c, os.Stdin)
-		defer restore()
+	// A background group reading the terminal would stop on SIGTTIN; a new
+	// session reads it freely and keeps the same -pgid teardown below.
+	if c.Stdin == os.Stdin {
+		prepareSession(c)
 	} else {
 		prepareProcessGroup(c)
 	}
@@ -442,13 +474,6 @@ func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Res
 	case code := <-done:
 		res.ExitCode = code
 		res.Canceled = code == 130
-		if tty && res.Canceled {
-			// Ctrl+C reached the group directly. Escalate on whatever is left
-			// (SIGTERM +2s, SIGKILL +4s); returns at once if the group is gone.
-			// Security trade-off: a child that ignores SIGINT keeps running,
-			// as in a plain shell; Ctrl+\ (SIGQUIT) still reaches it.
-			terminateProcessGroup(c.Process.Pid)
-		}
 	case <-interrupts:
 		res = interrupted(c.Dir, context.Canceled)
 		terminateProcessGroup(c.Process.Pid)

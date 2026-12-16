@@ -103,7 +103,7 @@ func (s *session) machineDecide(prompt string) (machineResult, int) {
 	case !s.machineAutoRunnable(v, &r):
 	case !s.autoRead:
 		r.Reason = "pass --auto-read (with a working OS kernel sandbox) to run READ_ONLY commands"
-	case exec.IsInteractive(cmd):
+	case exec.WantsTTY(cmd):
 		r.Reason = "interactive programs need a terminal"
 	default:
 		a := s.grant("json", cmd, true, v)

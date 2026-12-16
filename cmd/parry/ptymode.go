@@ -41,5 +41,5 @@ func (s *session) togglePTY() {
 // unparseable text is never fed to a shell that would wait for more input.
 func (s *session) usePTY(a *approval, v safety.SafetyVerdict) bool {
 	return s.ptyMode && s.pty != nil && a.Route() == "shell" && !a.Sandboxed() && !s.readOnly &&
-		!exec.IsInteractive(a.Command()) && !slices.Contains(v.DetectedHazards, "parse_error")
+		!exec.WantsTTY(a.Command()) && !slices.Contains(v.DetectedHazards, "parse_error")
 }

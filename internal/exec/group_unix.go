@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"os/signal"
 	"syscall"
 	"time"
 	"unsafe"
@@ -16,36 +15,24 @@ func prepareProcessGroup(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+// prepareSession is prepareProcessGroup for a child reading the terminal.
+// Setsid also makes the child its own group leader (pgid == pid), so the
+// -pgid teardown is unchanged; Setpgid cannot be combined with it. With no
+// controlling terminal, reads from the inherited TTY on fd 0 never stop the
+// child with SIGTTIN, and parry stays the foreground group that receives
+// Ctrl+C and escalates. TIOCSTI needs a controlling terminal, so the child
+// cannot inject keystrokes into parry. Trade-off: open("/dev/tty") fails, so
+// programs that insist on it (sudo, ssh passphrases) belong on Path B.
+func prepareSession(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
 // foregroundTTY reports whether f is a terminal whose foreground process
 // group is parry's own. ModeCharDevice alone also matches /dev/null.
 func foregroundTTY(f *os.File) bool {
-	pgrp, err := ttyPgrp(int(f.Fd()), syscall.TIOCGPGRP, 0)
-	return err == nil && pgrp == syscall.Getpgrp()
-}
-
-// startForeground keeps Setpgid but hands the terminal to the child's new
-// group, so reads from stdin work and Ctrl+C reaches the whole group. Ctrl+Z
-// is ignored for the run: parry waits for exit only, and a stopped
-// foreground group would otherwise strand the terminal. The returned func
-// takes the terminal back; call it after the child has been reaped.
-func startForeground(c *exec.Cmd, tty *os.File) func() {
-	fd := int(tty.Fd())
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Foreground: true, Ctty: fd}
-	signal.Ignore(syscall.SIGTSTP) // SIG_IGN is inherited across exec.
-	return func() {
-		// tcsetpgrp from a background group raises SIGTTOU unless ignored.
-		signal.Ignore(syscall.SIGTTOU)
-		_, _ = ttyPgrp(fd, syscall.TIOCSPGRP, syscall.Getpgrp())
-		signal.Reset(syscall.SIGTTOU, syscall.SIGTSTP)
-	}
-}
-
-func ttyPgrp(fd int, req uintptr, pgrp int) (int, error) {
-	p := int32(pgrp)
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), req, uintptr(unsafe.Pointer(&p))); e != 0 {
-		return 0, e
-	}
-	return int(p), nil
+	var pgrp int32
+	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgrp)))
+	return e == 0 && int(pgrp) == syscall.Getpgrp()
 }
 
 // Wait for the whole group, even when its leader exits before a descendant
