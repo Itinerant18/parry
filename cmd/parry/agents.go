@@ -203,7 +203,7 @@ func agentSession(cwd string, cfg config.Loaded, logger *audit.Logger, available
 	if timeout == 0 {
 		timeout = 30
 	}
-	s := &session{cwd: cwd, readOnly: true, hasSandbox: available, policy: cfg.Policy, repoTools: cfg.RepoTools,
+	s := &session{guarded: true, loadPolicy: config.Load, cwd: cwd, readOnly: true, hasSandbox: available, policy: cfg.Policy, repoTools: cfg.RepoTools,
 		timeout: time.Duration(timeout) * time.Second, auditLogger: logger}
 	s.lookPath = func(name string) (string, error) {
 		if localAgentTool(name) && !agentNetwork(name) {

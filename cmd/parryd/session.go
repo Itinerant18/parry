@@ -44,7 +44,10 @@ func (s *session) env() llm.EnvContext {
 func (s *session) gate() (core.Gate, error) {
 	// A cd can cross a policy boundary. Re-read at review and again at launch.
 	cfg, err := config.Load(s.cwd)
-	return core.Gate{CWD: s.cwd, ReadOnly: s.mode == "ro", HasSandbox: s.available, Policy: cfg.Policy, Logger: s.logger}, err
+	if len(cfg.Warnings) > 0 {
+		return core.Gate{}, fmt.Errorf("invalid repository policy")
+	}
+	return core.Gate{Guarded: true, CWD: s.cwd, ReadOnly: s.mode == "ro", HasSandbox: s.available, Policy: cfg.GuardedPolicy(), Logger: s.logger}, err
 }
 
 func (s *session) reset() {
@@ -237,12 +240,21 @@ func (s *session) diagnose(ctx context.Context) (any, *rpcError) {
 }
 
 func (s *session) record(route, cmd, id string, v safety.SafetyVerdict, approved bool, exit int) {
-	input := cmd
+	s.appendRecord(audit.Entry{Route: route, Command: cmd, Verdict: v, Approved: approved, ApprovalID: id, ExitCode: exit})
+}
+
+func (s *session) recordRun(a *core.Approval, v safety.SafetyVerdict, exit int) {
+	s.appendRecord(audit.Entry{Route: a.Route(), Command: a.Command(), Verdict: v, Approved: true, ApprovalID: a.ID(), PolicyDigest: a.PolicyDigest(), ExitCode: exit})
+}
+
+func (s *session) appendRecord(entry audit.Entry) {
+	input := entry.Command
 	if s.intent != "" {
 		input = s.intent
 	}
-	err := s.logger.Log(audit.Entry{UserInput: input, Route: route, Command: cmd, Verdict: v, Approved: approved, ApprovalID: id, ExitCode: exit})
-	if err != nil { // Non-read-only intent writes are mandatory in core.Gate.
+	entry.UserInput = input
+	err := s.logger.Log(entry)
+	if err != nil { // The launch intent has already been synced for approved executions.
 		// Do not expose filesystem errors or request data to clients.
 		fmt.Fprintln(os.Stderr, "parryd: could not append audit outcome")
 	}
@@ -274,7 +286,7 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 	out := &stream{wire: w, id: id, method: "exec.stdout"}
 	errOut := &stream{wire: w, id: id, method: "exec.stderr"}
 	res := exec.RunWithPolicy(ctx, cmd, s.cwd, a.Sandboxed(), s.timeout, out, errOut, gate.Policy)
-	s.record(a.Route(), cmd, a.ID(), v, true, res.ExitCode)
+	s.recordRun(a, v, res.ExitCode)
 	if out.flush() != nil || errOut.flush() != nil {
 		return nil, &rpcError{-32603, "Stream closed"}
 	}

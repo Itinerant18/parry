@@ -11,6 +11,7 @@ import (
 	osexec "os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -159,6 +160,18 @@ func main() {
 		provider: *provider, model: *model, apiBase: *apiBase, timeout: *timeoutSec,
 		readOnly: *readOnly, autoRead: *autoRead, usePTY: *usePTY, set: set,
 	}, conf.User, os.Getenv)
+	if *guarded {
+		if len(conf.Warnings) > 0 {
+			fmt.Fprintln(os.Stderr, "parry: invalid repository policy in guarded mode")
+			os.Exit(exitDenied)
+		}
+		opts.readOnly = true
+		conf.Policy = conf.GuardedPolicy()
+		if opts.usePTY {
+			fmt.Fprintln(os.Stderr, "parry: --guard requires fresh subprocesses. Disable --pty first.")
+			os.Exit(exitUsage)
+		}
+	}
 	if opts.timeout <= 0 {
 		fmt.Fprintln(os.Stderr, "--timeout must be positive")
 		os.Exit(exitUsage)
@@ -188,13 +201,17 @@ func main() {
 	}
 	logger, err := audit.NewDefaultLogger()
 	if err != nil {
+		if *guarded {
+			fmt.Fprintln(os.Stderr, "parry: --guard requires a private audit log")
+			os.Exit(exitDenied)
+		}
 		fmt.Fprintln(os.Stderr, "Audit logging unavailable (state-changing commands will be refused):", err)
 	}
 	// The executor owns the cached startup probe. Use the very same selection
 	// for the banner, :ro and mandatory two-phase discovery.
 	name, available := exec.SandboxAvailable()
 	s := &session{
-		loadPolicy: config.Load, cwd: cwd, readOnly: opts.readOnly, timeout: time.Duration(opts.timeout) * time.Second,
+		guarded: *guarded, loadPolicy: config.Load, cwd: cwd, readOnly: opts.readOnly, timeout: time.Duration(opts.timeout) * time.Second,
 		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available,
 		auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
 		policy: conf.Policy, repoTools: conf.RepoTools, repoConfig: conf.RepoPath,
@@ -261,13 +278,20 @@ func (s *session) printBanner() {
 	}
 	fmt.Printf("%s %s %s %s %s %s\n", tui.Bold(tui.Accent("parry")), tui.Dim(version), tui.Pill(mode),
 		guard, tui.Dim("· "+s.client.Name()+" "+s.model+" ·"), tui.Dim(":help"))
-	if !s.hasSandbox {
+	if s.guarded && !s.hasSandbox {
+		fmt.Println(tui.Warn("  ! Guard cannot run read-only commands without an OS sandbox. Planning is available."))
+	} else if !s.hasSandbox {
 		fmt.Println(tui.Warn("  ! OS sandbox unavailable: --auto-read disabled, :ro relies on the AST gate alone"))
+	}
+	if s.guarded {
+		fmt.Println(tui.Warn("  Guard active. Writes require :rw and explicit consent. Each launch requires an audit record."))
 	}
 	if s.autoRead {
 		fmt.Println(tui.Warn("  ! auto-read ON: READ_ONLY AI commands run unprompted in the sandbox; network stays reachable"))
 	}
-	if s.repoConfig != "" {
+	if s.guarded && s.repoConfig != "" {
+		fmt.Println(tui.Dim("  repo policy " + tui.Sanitize(s.repoConfig) + " (protected paths only)"))
+	} else if s.repoConfig != "" {
 		fmt.Println(tui.Dim(fmt.Sprintf("  repo policy %s (+%d tools at [y/N], never auto-run)", tui.Sanitize(s.repoConfig), len(s.repoTools))))
 	}
 	if s.ptyMode {
@@ -279,7 +303,7 @@ func (s *session) printBanner() {
 // kernel sandbox. Warnings go to stderr so machine mode stdout stays JSON.
 func (s *session) setAutoRead(on bool) bool {
 	if on && !s.hasSandbox {
-		fmt.Fprintln(os.Stderr, tui.Warn("[AST-ONLY] --auto-read disabled because the OS kernel sandbox is unavailable. Read-only commands still ask [Y/n]."))
+		fmt.Fprintln(os.Stderr, tui.Warn("[AST-ONLY] --auto-read disabled because the OS kernel sandbox is unavailable."))
 		s.autoRead = false
 		return false
 	}
@@ -355,20 +379,34 @@ func (s *session) handleBuiltin(cmd string) {
 		s.readOnly, s.planOnly = true, false
 		if s.hasSandbox {
 			fmt.Printf("Locked into READ-ONLY mode (AST gate + %s).\n", s.sandboxName)
+		} else if s.guarded {
+			fmt.Println(tui.Warn("Guard blocks read-only execution without an OS sandbox."))
 		} else {
 			fmt.Println(tui.Warn("[AST-ONLY] Read-only mode. OS sandbox unavailable, --auto-read disabled."))
 		}
 	case ":rw", ":readwrite":
+		if s.guarded && !s.tty {
+			fmt.Println("Guard requires an interactive terminal to enter read/write mode.")
+			return
+		}
 		s.readOnly, s.planOnly = false, false
-		fmt.Println(tui.OK("Switched to STANDARD mode. Raw shell commands run directly."))
+		if s.guarded {
+			fmt.Println(tui.Warn("Guard active in RW. Writes and unknown commands need confirmation."))
+		} else {
+			fmt.Println(tui.OK("Switched to STANDARD mode. Raw shell commands run directly."))
+		}
 	case ":autoread":
 		if s.autoRead {
 			s.setAutoRead(false)
-			fmt.Println("Auto-read OFF. Read-only AI commands ask [Y/n].")
+			fmt.Println("Auto-read OFF. Read-only AI commands require approval.")
 		} else if s.setAutoRead(true) {
 			fmt.Printf("%s READ_ONLY AI commands now run unprompted inside %s. Network access stays available. Mutating commands still ask.\n", tui.Warn("Auto-read ON."), s.sandboxName)
 		}
 	case ":pty":
+		if s.guarded {
+			fmt.Println("Persistent shell disabled by --guard.")
+			return
+		}
 		s.togglePTY()
 	case ":undo", ":rollback":
 		if s.lastRollback == "" {
@@ -408,7 +446,11 @@ func (s *session) handleBuiltin(cmd string) {
 }
 
 func (s *session) env() llm.EnvContext {
-	env := llm.CollectEnvContext(s.cwd, s.readOnly, s.history)
+	cwd, history := s.cwd, s.history
+	if s.guarded {
+		cwd, history = "", nil
+	}
+	env := llm.CollectEnvContext(cwd, s.readOnly, history)
 	if s.planOnly {
 		env.SessionMode = "PLAN"
 	}
@@ -433,7 +475,11 @@ func (s *session) waitFor(label string, fn func(context.Context) error) error {
 func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerdict, *approval) {
 	v := s.analyze(cmd, s.readOnly)
 	blocked := v.BlockedInReadOnlyMode || v.ApprovalPolicy == safety.PolicyHardBlock
-	if route != "shell" || blocked || s.planOnly {
+	askRaw := s.guarded && route == "shell" && (v.RiskTier != safety.RiskReadOnly || slices.ContainsFunc(v.ParsedBinaries, agentNetwork))
+	if askRaw || (s.guarded && route != "shell") {
+		fmt.Println("Review command", shown(cmd))
+	}
+	if askRaw || route != "shell" || blocked || s.planOnly {
 		s.printVerdict(v)
 	}
 	switch {
@@ -441,7 +487,9 @@ func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerd
 		fmt.Printf("└ %s Nothing executed.\n", tui.Alert("[BLOCKED]"))
 	case s.planOnly:
 		fmt.Println("└ [PLAN] Nothing executed.")
-	case route == "shell":
+	case s.guarded && s.readOnly && !s.hasSandbox:
+		fmt.Println("Guard requires an OS sandbox in read-only mode. Nothing executed.")
+	case route == "shell" && !askRaw:
 		return v, s.grant(route, cmd, false, v)
 	// ADR-006: only planner commands, only READ_ONLY, only with a working
 	// kernel sandbox, and the run itself is sandboxed even in [RW]. Fixes
@@ -450,9 +498,25 @@ func (s *session) authorize(raw, cmd, route, rollback string) (safety.SafetyVerd
 	case route == "ai" && s.autoRead && s.hasSandbox && s.autoReadOK(v):
 		fmt.Printf("└ %s read-only, running in %s\n", tui.OK("[AUTO]"), s.sandboxName)
 		return v, s.grant(route, cmd, true, v)
-	case s.promptApproval(v, cmd):
-		return v, s.grant(route, cmd, false, v)
+	case s.guarded && !s.tty:
+		fmt.Println("Guard requires interactive approval. Nothing executed.")
 	default:
+		// Snapshot before waiting. Changing policy, cwd or a reviewed resource
+		// while the prompt is open requires a fresh review.
+		a := s.grant(route, cmd, false, v)
+		if s.guarded && v.RiskTier != safety.RiskReadOnly {
+			paths := a.LiteralTargets()
+			fmt.Printf("Checked path candidates (%d). Total impact unknown.\n", len(paths))
+			for _, name := range paths[:min(8, len(paths))] {
+				fmt.Printf("  %q\n", name)
+			}
+			if len(paths) > 8 {
+				fmt.Printf("  and %d more\n", len(paths)-8)
+			}
+		}
+		if s.promptApproval(v, cmd) {
+			return v, a
+		}
 		fmt.Println("Canceled.")
 	}
 	s.logAudit(raw, route, cmd, v, false, -1, rollback)
@@ -579,13 +643,20 @@ func (s *session) preview(raw string, discovery *string) (string, bool) {
 	switch {
 	case v.RiskTier != safety.RiskReadOnly || v.ApprovalPolicy == safety.PolicyHardBlock:
 		fmt.Println("Blocked. Discovery must be strictly read-only.")
-	case !s.discoveryOK(v):
+	case !s.guarded && !s.discoveryOK(v):
+	case s.guarded && cmd != dockerStats:
+		fmt.Println("Guard requires a supported discovery template.")
 	case s.planOnly:
 		fmt.Println("[PLAN] Preview skipped.")
 	case !s.hasSandbox:
 		fmt.Println("[AST-ONLY] Blocked. Discovery requires an OS sandbox.")
 	default:
 		a := s.grant("ai_discovery", cmd, true, v)
+		if s.guarded && (!s.tty || !s.promptApproval(v, cmd)) {
+			fmt.Println("Discovery requires interactive consent.")
+			s.logAudit(raw, "ai_discovery", cmd, v, false, -1, "")
+			return "", false
+		}
 		res, err := s.execute(a, cmd, s.timeout, false)
 		if err != nil {
 			s.refuse(raw, "ai_discovery", cmd, v, err)
@@ -677,7 +748,7 @@ func (s *session) handleAIIntent(raw, intent string) {
 		return
 	}
 	canResolve := dockerTemplate && plan.IsTwoPhase && plan.DiscoveryCommand != nil && strings.TrimSpace(*plan.DiscoveryCommand) == dockerStats
-	if !s.planOnly && strings.Contains(cmd, placeholder) && !canResolve {
+	if !s.planOnly && (strings.Contains(cmd, placeholder) || (s.guarded && plan.IsTwoPhase)) && !canResolve {
 		fmt.Println("Blocked. The proposed targets cannot be resolved safely.")
 		s.logAudit(raw, "ai", cmd, initial, false, -1, "")
 		return
@@ -774,9 +845,16 @@ func (s *session) printVerdict(v safety.SafetyVerdict) {
 }
 
 func (s *session) promptApproval(v safety.SafetyVerdict, cmd string) bool {
+	if s.guarded && !s.tty {
+		return false
+	}
 	var prompt string
 	switch v.ApprovalPolicy {
 	case safety.PolicyAutoAllow:
+		if s.guarded {
+			prompt = "Approve read-only command? [y/N]: "
+			break
+		}
 		fmt.Println(tui.Hint("│ Enter/y run · n skip · Ctrl+C cancel"))
 		prompt = "Run read-only command? [Y/n]: "
 	case safety.PolicyConfirmYN:
@@ -796,11 +874,14 @@ func (s *session) promptApproval(v safety.SafetyVerdict, cmd string) bool {
 	if err != nil {
 		return false
 	}
+	if s.guarded && !s.tty {
+		return false
+	}
 	if v.ApprovalPolicy == safety.PolicyTypeConfirm {
 		return ans == "CONFIRM"
 	}
 	ans = strings.ToLower(strings.TrimSpace(ans))
-	if v.ApprovalPolicy == safety.PolicyAutoAllow {
+	if !s.guarded && v.ApprovalPolicy == safety.PolicyAutoAllow {
 		return ans == "" || ans == "y" || ans == "yes"
 	}
 	return ans == "y" || ans == "yes"
@@ -822,7 +903,7 @@ func (s *session) logAudit(rawInput, route, cmd string, verdict safety.SafetyVer
 
 // logRun records an executed command with the approval that authorized it.
 func (s *session) logRun(rawInput, route, cmd string, verdict safety.SafetyVerdict, a *approval, exitCode int, rollback string) {
-	s.logEntry(audit.Entry{UserInput: rawInput, Route: route, Command: cmd, Verdict: verdict, Approved: true, ExitCode: exitCode, RollbackHint: rollback, ApprovalID: a.ID()})
+	s.logEntry(audit.Entry{UserInput: rawInput, Route: route, Command: cmd, Verdict: verdict, Approved: true, ExitCode: exitCode, RollbackHint: rollback, ApprovalID: a.ID(), PolicyDigest: a.PolicyDigest()})
 }
 
 func (s *session) logEntry(e audit.Entry) {

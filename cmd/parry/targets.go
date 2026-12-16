@@ -49,6 +49,14 @@ func (s *session) verify(raw, discovery string, ids []string) {
 		return
 	}
 	a := s.grant("ai_verify", discovery, true, v)
+	if s.guarded {
+		fmt.Println("Verify targets with", shown(discovery))
+		if !s.tty || !s.promptApproval(v, discovery) {
+			s.logAudit(raw, "ai_verify", discovery, v, false, -1, "")
+			fmt.Println("Verification skipped.")
+			return
+		}
+	}
 	res, err := s.execute(a, discovery, s.timeout, true)
 	if err != nil {
 		s.refuse(raw, "ai_verify", discovery, v, err)

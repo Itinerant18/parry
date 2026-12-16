@@ -3,7 +3,9 @@ package core
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -19,25 +21,28 @@ const ApprovalTTL = 60 * time.Second
 // Approval binds one decision to an exact command. Atomic consumption
 // prevents a second launch, including after a failed validation.
 type Approval struct {
-	id        string
-	route     string
-	cmd       string
-	cwd       string
-	mode      bool // session read-only mode when granted
-	sandboxed bool // run inside the kernel read-only sandbox
-	tier      safety.RiskTier
-	policy    safety.ApprovalPolicy
-	expires   time.Time
-	used      atomic.Bool
+	id           string
+	route        string
+	cmd          string
+	cwd          string
+	mode         bool // session read-only mode when granted
+	sandboxed    bool // run inside the kernel read-only sandbox
+	tier         safety.RiskTier
+	policy       safety.ApprovalPolicy
+	expires      time.Time
+	used         atomic.Bool
+	snapshot     launchSnapshot
+	policyDigest [32]byte
+	guarded      bool
 }
 
 var (
 	ErrNoApproval       = errors.New("no approval")
 	ErrApprovalUsed     = errors.New("approval already used")
 	ErrApprovalExpired  = errors.New("approval expired")
-	ErrApprovalBinding  = errors.New("approval does not match this command, directory or mode")
+	ErrApprovalBinding  = errors.New("launch context changed or could not be verified, review the command again")
 	ErrVerdictChanged   = errors.New("safety verdict changed since approval")
-	ErrAuditUnavailable = errors.New("audit log unavailable, refusing to run a state-changing command unlogged")
+	ErrAuditUnavailable = errors.New("audit log unavailable, refusing to run this command unlogged")
 )
 
 func newApprovalID() string {
@@ -50,12 +55,16 @@ func newApprovalID() string {
 type Gate struct {
 	CWD                  string
 	ReadOnly, HasSandbox bool
+	Guarded              bool
 	Policy               safety.Policy
 	Logger               *audit.Logger
 }
 
 func (g Gate) Bind(route, command string, sandboxed bool, verdict safety.SafetyVerdict, now time.Time) *Approval {
-	return &Approval{id: newApprovalID(), route: route, cmd: command, cwd: g.CWD, mode: g.ReadOnly,
+	return &Approval{
+		snapshot: snapshotLaunch(g.CWD, command, g.Guarded || route != "shell"),
+		guarded:  g.Guarded, policyDigest: policyDigest(g.Policy),
+		id: newApprovalID(), route: route, cmd: command, cwd: g.CWD, mode: g.ReadOnly,
 		sandboxed: sandboxed, tier: verdict.RiskTier, policy: verdict.ApprovalPolicy, expires: now.Add(ApprovalTTL)}
 }
 
@@ -64,8 +73,36 @@ func (a *Approval) Route() string   { return a.route }
 func (a *Approval) Command() string { return a.cmd }
 func (a *Approval) Sandboxed() bool { return a.sandboxed }
 
+// Revoke invalidates a review when preparation fails before Consume.
+func (a *Approval) Revoke() {
+	if a != nil {
+		a.used.Store(true)
+	}
+}
+
+// LiteralTargets lists only the paths checked again before execution.
+func (a *Approval) LiteralTargets() []string {
+	var names []string
+	for _, f := range a.snapshot.files {
+		if !f.executable {
+			names = append(names, f.name)
+		}
+	}
+	return names
+}
+
+// PolicyDigest identifies the effective rule set without recording its contents.
+func (a *Approval) PolicyDigest() string { return hex.EncodeToString(a.policyDigest[:]) }
+
+func policyDigest(p safety.Policy) [32]byte {
+	// Policy contains only string lists. A version separates future rule formats.
+	data, _ := json.Marshal(p)
+	return sha256.Sum256(append([]byte("parry-policy-v1\x00"), data...))
+}
+
 // Consume burns the approval even if validation or the mandatory intent write fails.
 func (g Gate) Consume(a *Approval, command string, now time.Time) (safety.SafetyVerdict, error) {
+	started := time.Now()
 	var v safety.SafetyVerdict
 	if a == nil {
 		return v, ErrNoApproval
@@ -76,23 +113,36 @@ func (g Gate) Consume(a *Approval, command string, now time.Time) (safety.Safety
 	if !now.Before(a.expires) {
 		return v, ErrApprovalExpired
 	}
-	if command != a.cmd || g.CWD != a.cwd || g.ReadOnly != a.mode {
+	if command != a.cmd || g.CWD != a.cwd || g.ReadOnly != a.mode || g.Guarded != a.guarded {
 		return v, ErrApprovalBinding
 	}
 	v = safety.AnalyzeWithPolicy(command, g.ReadOnly || a.sandboxed, g.Policy)
-	if v.RiskTier != a.tier || v.ApprovalPolicy != a.policy || v.ApprovalPolicy == safety.PolicyHardBlock || (a.sandboxed && v.RiskTier != safety.RiskReadOnly) {
+	if v.BlockedInReadOnlyMode || v.RiskTier != a.tier || v.ApprovalPolicy != a.policy || v.ApprovalPolicy == safety.PolicyHardBlock || (a.sandboxed && v.RiskTier != safety.RiskReadOnly) {
 		return v, ErrVerdictChanged
 	}
-	if a.sandboxed && !g.HasSandbox {
+	if (a.sandboxed || (g.Guarded && g.ReadOnly)) && !g.HasSandbox {
 		return v, errors.New("kernel sandbox unavailable")
 	}
-	if v.RiskTier != safety.RiskReadOnly {
+	if policyDigest(g.Policy) != a.policyDigest {
+		return v, ErrVerdictChanged
+	}
+	if g.Guarded || v.RiskTier != safety.RiskReadOnly {
+		if !a.snapshot.matches(g.CWD) {
+			return v, ErrApprovalBinding
+		}
 		if g.Logger == nil || g.Logger.Path == "" {
 			return v, ErrAuditUnavailable
 		}
-		if err := g.Logger.Log(audit.Entry{UserInput: command, Route: a.route + ":intent", Command: command, Verdict: v, Approved: true, ExitCode: -1, ApprovalID: a.id}); err != nil {
+		if err := g.Logger.LogIntent(audit.Entry{PolicyDigest: a.PolicyDigest(), Decision: "authorized", UserInput: command, Route: a.route + ":intent", Command: command, Verdict: v, Approved: true, ExitCode: -1, ApprovalID: a.id}); err != nil {
 			return v, fmt.Errorf("%w: %v", ErrAuditUnavailable, err)
 		}
+	}
+	// A slow audit write can outlive the review or its filesystem snapshot.
+	if !a.snapshot.matches(g.CWD) {
+		return v, ErrApprovalBinding
+	}
+	if !now.Add(time.Since(started)).Before(a.expires) {
+		return v, ErrApprovalExpired
 	}
 	return v, nil
 }

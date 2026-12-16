@@ -16,7 +16,7 @@ import (
 type approval = core.Approval
 
 func (s *session) gate() core.Gate {
-	return core.Gate{CWD: s.cwd, ReadOnly: s.readOnly, HasSandbox: s.hasSandbox, Policy: s.policy, Logger: s.auditLogger}
+	return core.Gate{Guarded: s.guarded, CWD: s.cwd, ReadOnly: s.readOnly, HasSandbox: s.hasSandbox, Policy: s.policy, Logger: s.auditLogger}
 }
 
 func (s *session) grant(route, cmd string, sandboxed bool, v safety.SafetyVerdict) *approval {
@@ -35,9 +35,11 @@ func (s *session) clock() time.Time {
 // probes, goes through here.
 func (s *session) execute(a *approval, cmd string, timeout time.Duration, quiet bool) (exec.Result, error) {
 	if s.planOnly {
+		a.Revoke()
 		return exec.Result{}, errors.New("plan mode cannot execute commands")
 	}
 	if err := s.refreshPolicy(); err != nil {
+		a.Revoke()
 		return exec.Result{}, err
 	}
 	v, err := s.gate().Consume(a, cmd, s.clock())
@@ -98,7 +100,7 @@ func (s *session) autoRunnable(v safety.SafetyVerdict) (bool, string) {
 		}
 	}
 	for _, b := range v.ParsedBinaries {
-		if networkClients[b] {
+		if networkClients[b] || (s.guarded && agentNetwork(b)) {
 			return false, b + " can reach the network, so auto-read asks first"
 		}
 	}

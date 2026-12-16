@@ -42,7 +42,7 @@ func run() error {
 		return errors.New("cannot load user configuration")
 	}
 	if len(cfg.Warnings) > 0 {
-		fmt.Fprintln(os.Stderr, "parryd: invalid repository policy ignored")
+		fmt.Fprintln(os.Stderr, "parryd: invalid repository policy, command reviews disabled until corrected")
 	}
 	client, err := llm.NewConnector(core.Provider(llm.Config{}, cfg.User, os.Getenv))
 	if err != nil {
