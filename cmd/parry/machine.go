@@ -46,6 +46,9 @@ type machineResult struct {
 // closed as denied or needs_approval.
 func (s *session) machine(prompt string, out io.Writer) int {
 	r, code := s.machineDecide(prompt)
+	r.Command = redact.Scrub(r.Command)
+	r.Explanation = redact.Scrub(r.Explanation)
+	r.Reason = redact.Scrub(r.Reason)
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(r); err != nil {

@@ -39,6 +39,7 @@ type Policy struct {
 // User is the user's own config file. API keys never live in YAML: name the
 // environment variable that holds the key instead.
 type User struct {
+	LocalOnly bool   `yaml:"local_only"`
 	Provider  string `yaml:"provider"`
 	Model     string `yaml:"model"`
 	APIBase   string `yaml:"api_base"`

@@ -119,6 +119,8 @@ func main() {
 			return
 		}
 	}
+	localOnly := flag.Bool("local-only", false, "Limit model requests to loopback and disable HTTP proxies")
+	guarded := flag.Bool("guard", false, "Start read-only, require approval for raw writes in :rw and durable audit for every launch")
 	readOnly := flag.Bool("read-only", false, "Enforce read-only policy")
 	provider := flag.String("provider", "", "AI provider: "+llm.Providers+" (PARRY_PROVIDER; default ollama)")
 	model := flag.String("model", "", "Model name (PARRY_MODEL)")
@@ -162,6 +164,23 @@ func main() {
 		os.Exit(exitUsage)
 	}
 	cfg := opts.llm.WithDefaults()
+	cfg.LocalOnly = cfg.LocalOnly || *localOnly
+	if flag.Arg(0) == "preview-context" {
+		if *jsonOut || flag.NArg() != 2 || strings.TrimSpace(flag.Arg(1)) == "" {
+			fmt.Fprintln(os.Stderr, "usage: parry [flags] preview-context \"prompt\"")
+			os.Exit(exitUsage)
+		}
+		previewSession := session{cwd: cwd, readOnly: opts.readOnly, guarded: *guarded}
+		body, err := llm.PreviewPlan(cfg, redact.Scrub(flag.Arg(1)), previewSession.env())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(exitUsage)
+		}
+		if _, err = os.Stdout.Write(append(body, '\n')); err != nil {
+			os.Exit(exitExecFailed)
+		}
+		return
+	}
 	client, err := llm.NewConnector(cfg)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -222,6 +241,9 @@ func main() {
 	time.AfterFunc(50*time.Millisecond, router.Warm)
 	s.startGitLookup()
 	s.printBanner()
+	if cfg.LocalOnly {
+		fmt.Println(tui.Dim("Model requests restricted to loopback. Child commands have their own network access."))
+	}
 	s.loop()
 	s.setPTY(false) // hang up the persistent shell, if any
 }

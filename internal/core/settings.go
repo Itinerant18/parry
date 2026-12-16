@@ -20,9 +20,10 @@ func Provider(f llm.Config, u config.User, getenv func(string) string) llm.Confi
 	}
 
 	r := llm.Config{
-		Provider: first(f.Provider, getenv("PARRY_PROVIDER"), u.Provider),
-		Model:    first(f.Model, getenv("PARRY_MODEL"), u.Model),
-		BaseURL:  first(f.BaseURL, getenv("PARRY_API_BASE"), u.APIBase),
+		LocalOnly: u.LocalOnly || f.LocalOnly,
+		Provider:  first(f.Provider, getenv("PARRY_PROVIDER"), u.Provider),
+		Model:     first(f.Model, getenv("PARRY_MODEL"), u.Model),
+		BaseURL:   first(f.BaseURL, getenv("PARRY_API_BASE"), u.APIBase),
 	}
 	// The key named by api_key_env belongs to the provider and endpoint in the
 	// same file: if a flag or the environment points elsewhere, it is not sent.

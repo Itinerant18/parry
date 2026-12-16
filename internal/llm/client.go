@@ -18,6 +18,7 @@ import (
 
 type Config struct {
 	Provider, BaseURL, Model, APIKey string
+	LocalOnly                        bool
 }
 
 // Defaults are resolved once at startup. Never use cloud credentials for
@@ -92,12 +93,33 @@ const Providers = "ollama, llamacpp, openai, gemini or anthropic"
 // NewConnector builds exactly the configured provider. There is no fallback
 // chain: a failing local endpoint never reroutes data to a cloud API.
 func NewConnector(cfg Config) (Connector, error) {
+	return newConnector(cfg, nil)
+}
+
+// PreviewPlan builds the provider's real request body. The preview transport
+// stops before creating an HTTP request, including its credential headers.
+func PreviewPlan(cfg Config, intent string, env EnvContext) (json.RawMessage, error) {
+	var preview json.RawMessage
+	c, err := newConnector(cfg, &preview)
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.PlanCommand(context.Background(), intent, env)
+	if !errors.Is(err, errPreview) {
+		return nil, errors.New("could not construct planner preview")
+	}
+	return preview, nil
+}
+
+var errPreview = errors.New("planner request captured")
+
+func newConnector(cfg Config, preview *json.RawMessage) (Connector, error) {
 	cfg = cfg.WithDefaults()
 	d, cloud := cloudDefaults[cfg.Provider]
 	if !cloud && cfg.Provider != "ollama" && cfg.Provider != "llamacpp" {
 		return nil, errors.New("unsupported provider, choose " + Providers)
 	}
-	if cloud && cfg.Provider != "openai" && cfg.APIKey == "" && cfg.BaseURL == d.base {
+	if preview == nil && cloud && cfg.Provider != "openai" && cfg.APIKey == "" && cfg.BaseURL == d.base {
 		return nil, fmt.Errorf("%s needs an API key: set PARRY_API_KEY or %s", cfg.Provider, d.keyEnv)
 	}
 	u, err := url.Parse(cfg.BaseURL)
@@ -106,7 +128,16 @@ func NewConnector(cfg Config) (Connector, error) {
 	}
 	// Never replay terminal data or authentication on a redirect.
 	client := &http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	t := transport{cfg, client}
+	if cfg.LocalOnly {
+		// Never resolve a caller-supplied hostname or use environment proxies.
+		// Pin localhost to loopback, including for TLS, without changing Host.
+		host := u.Hostname()
+		if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+			return nil, errors.New("local-only model access requires a loopback IP or localhost in --api-base")
+		}
+		client.Transport = &http.Transport{DialContext: dialLoopback}
+	}
+	t := transport{Config: cfg, client: client, preview: preview}
 	switch cfg.Provider {
 	case "ollama":
 		return connector{ollama{t}}, nil
@@ -120,6 +151,21 @@ func NewConnector(cfg Config) (Connector, error) {
 	return connector{openAI{t}}, nil
 }
 
+func dialLoopback(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+	}
+	if !net.ParseIP(host).IsLoopback() {
+		return nil, errors.New("non-loopback model connection refused")
+	}
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+}
+
 type message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -127,7 +173,8 @@ type message struct {
 
 type transport struct {
 	Config
-	client *http.Client
+	client  *http.Client
+	preview *json.RawMessage
 }
 
 func (t transport) Name() string { return t.Provider }
@@ -142,8 +189,18 @@ func (t transport) send(ctx context.Context, path string, payload any, out any) 
 		if err != nil {
 			return err
 		}
+		if len(data) > 1<<20 {
+			return errors.New("model request exceeds 1 MiB")
+		}
+		if t.preview != nil {
+			*t.preview = data
+			return errPreview
+		}
 		body = bytes.NewReader(data)
 		method = http.MethodPost
+	}
+	if t.preview != nil {
+		return errors.New("preview cannot send requests")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, t.BaseURL+path, body)
 	if err != nil {
