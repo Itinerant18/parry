@@ -24,13 +24,14 @@ import (
 // trusted as a verdict, a cwd, a provider choice or a completed execution.
 type session struct {
 	*server
-	cwd, mode string
-	pending   *core.Approval
-	history   []llm.HistorySnapshot
-	intent    string
-	rows      []targets.Target
-	failed    *llm.DiagnosisRequest
-	attempts  int
+	cwd, mode      string
+	pending        *core.Approval
+	history        []llm.HistorySnapshot
+	intent         string
+	rows           []targets.Target
+	failed         *llm.DiagnosisRequest
+	attempts       int
+	failedCommands map[string]bool
 }
 
 func (s *session) env() llm.EnvContext {
@@ -56,6 +57,7 @@ func (s *session) reset() {
 	s.pending = nil
 	s.failed = nil
 	s.attempts = 0
+	s.failedCommands = nil
 }
 
 func (s *session) call(ctx context.Context, w *wire, id json.RawMessage, method string, p object) (any, *rpcError) {
@@ -230,7 +232,7 @@ func (s *session) diagnose(ctx context.Context) (any, *rpcError) {
 	result := map[string]any{"diagnosis": d}
 	if d.IsAutoFixable && d.SuggestedFixCommand != nil {
 		cmd := strings.TrimSpace(*d.SuggestedFixCommand)
-		if cmd != "" && cmd != strings.TrimSpace(req.FailedCommand) {
+		if cmd != "" && !s.failedCommands[cmd] {
 			r, e := s.review(cmd, "ai_fix")
 			result["review"] = r
 			return result, e
@@ -307,6 +309,10 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 		result["targets"] = items
 	}
 	if (a.Route() == "ai" || a.Route() == "ai_fix") && s.attempts < 2 && res.ExitCode != 0 && res.ExitCode != 124 && res.ExitCode != 130 && !res.Canceled && !res.TimedOut {
+		if s.failedCommands == nil {
+			s.failedCommands = map[string]bool{}
+		}
+		s.failedCommands[strings.TrimSpace(cmd)] = true
 		s.failed = &llm.DiagnosisRequest{FailedCommand: cmd, ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env()}
 	}
 	result["can_diagnose"] = s.failed != nil

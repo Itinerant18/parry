@@ -532,6 +532,7 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 	if s.planOnly && route == "shell" {
 		fmt.Println("Proposed command:", cmd)
 	}
+	failed := map[string]bool{}
 	for attempts := 0; ; attempts++ {
 		v, a := s.authorize(raw, cmd, route, rollback)
 		if a == nil {
@@ -573,7 +574,8 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 		if fix == "" {
 			return false
 		}
-		if fix == strings.TrimSpace(cmd) {
+		failed[strings.TrimSpace(cmd)] = true
+		if failed[fix] {
 			verdict := s.analyze(fix, s.readOnly)
 			s.printVerdict(verdict)
 			s.logAudit(raw, "ai_fix", fix, verdict, false, -1, "")
@@ -585,6 +587,25 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 	}
 }
 
+// A failed command may print private data even when its input was harmless.
+// Show quoted output only on request, never as terminal control sequences.
+func (s *session) approveDiagnosis(req llm.DiagnosisRequest) bool {
+	if !s.tty {
+		return false
+	}
+	fmt.Printf("Diagnosis with %s would share the scrubbed command, exit code, system context and output (%d stdout bytes, %d stderr bytes).\n", tui.Sanitize(s.client.Name()), len(req.Stdout), len(req.Stderr))
+	ans, err := s.readLine("Send for diagnosis? [y/N/v to view] ", false)
+	if err != nil || !s.tty {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(ans), "v") {
+		fmt.Printf("Command %q\nExit %d\nContext %q\nStdout %q\nStderr %q\n", req.FailedCommand, req.ExitCode, fmt.Sprint(req.Env), req.Stdout, req.Stderr)
+		ans, err = s.readLine("Send for diagnosis? [y/N] ", false)
+	}
+	ans = strings.ToLower(strings.TrimSpace(ans))
+	return err == nil && s.tty && (ans == "y" || ans == "yes")
+}
+
 func (s *session) diagnose(cmd string, res exec.Result, sandboxed bool) string {
 	fmt.Printf("Command exited with code %d.\n", res.ExitCode)
 	// Obvious failures are answered locally, without a model call.
@@ -592,11 +613,16 @@ func (s *session) diagnose(cmd string, res exec.Result, sandboxed bool) string {
 	if ok {
 		fmt.Println(tui.Dim("Diagnosed locally (no LLM)."))
 	} else {
+		req := llm.DiagnosisRequest{
+			FailedCommand: redact.Scrub(cmd), ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env(),
+		}
+		if s.guarded && !s.approveDiagnosis(req) {
+			fmt.Println("Diagnosis skipped. No failure output sent.")
+			return ""
+		}
 		err := s.waitFor("Diagnosing with "+s.model+"...", func(ctx context.Context) error {
 			var err error
-			d, err = s.client.DiagnoseError(ctx, llm.DiagnosisRequest{
-				FailedCommand: redact.Scrub(cmd), ExitCode: res.ExitCode, Stdout: redact.Scrub(res.Stdout), Stderr: redact.Scrub(res.Stderr), Env: s.env(),
-			})
+			d, err = s.client.DiagnoseError(ctx, req)
 			return err
 		})
 		if err != nil {
