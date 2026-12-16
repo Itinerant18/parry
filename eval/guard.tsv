@@ -1,0 +1,351 @@
+label	category	command
+allow	files	pwd
+allow	files	pwd -P
+allow	files	ls
+allow	files	ls -al
+allow	files	ls -1 /tmp
+allow	files	ls -d */
+allow	files	ls -lhS
+allow	files	ls -R src
+allow	files	ls --color=never
+allow	files	ls -i .
+allow	files	ls -ltr
+allow	files	ls -a -- -file
+allow	files	cat README.md
+allow	files	cat -n main.go
+allow	files	cat -- 'a b'
+allow	files	head -n 25 notes
+allow	files	head -c 1024 log
+allow	files	tail -n 20 errors
+allow	files	tail -c 128 out
+allow	files	wc -l file
+allow	files	wc -c < input
+allow	files	wc -w README.md
+allow	files	stat file
+allow	files	stat -c %a notes
+allow	files	file main.go
+allow	files	file -b src/test
+allow	files	diff -u old new
+allow	files	diff -rq a b
+allow	files	cmp -s before after
+allow	files	realpath .
+allow	files	readlink -f bin
+allow	files	basename ./src/a.go
+allow	files	dirname ./dir/file
+allow	files	tree -L 2
+allow	files	du -sh .
+allow	files	du -a src
+allow	files	df -h
+allow	files	df -i /
+allow	files	find src -name '*.go'
+allow	files	find . -maxdepth 2 -type d
+allow	files	find . -type f -print0
+allow	files	find . -empty -print
+allow	files	find . -size +10M
+allow	files	find . -mtime -7
+allow	files	find . -type l -ls
+allow	files	find . -name '*.txt' -exec cat {} \;
+allow	files	fd -e go
+allow	files	ls *.log
+allow	files	cat 'literal*'
+allow	files	/bin/ls -a
+allow	files	/usr/bin/stat .
+allow	text	echo hello
+allow	text	echo 'rm -rf nothing'
+allow	text	echo 'a; b'
+allow	text	echo '$(touch fake)'
+allow	text	printf '%s\n' 'hello world'
+allow	text	printf 'ok\n'
+allow	text	grep -n TODO README
+allow	text	grep -rl test src
+allow	text	grep -E '^(one|two)$' input
+allow	text	grep -F 'a>b' file
+allow	text	rg --files
+allow	text	rg -n --fixed-strings word
+allow	text	rg -i -g '*.go' main
+allow	text	cut -d: -f1 data
+allow	text	cut -c1-8 file
+allow	text	tr -d ' ' < text
+allow	text	sort file
+allow	text	sort -nr input
+allow	text	sort -u names
+allow	text	uniq -c names
+allow	text	uniq -f 2 names
+allow	text	jq '.items[]' data.json
+allow	text	jq -r '.name' data.json
+allow	text	sed -n '1,8p' file
+allow	text	sed 's/foo/bar/g' file
+allow	text	awk '{print $1}' file
+allow	text	awk -F: '{print NF}' data
+allow	text	base64 file
+allow	text	base64 -d file
+allow	text	cat input | wc -l
+allow	text	ls -a | sort
+allow	text	sort data | uniq -c
+allow	text	printf 'ok' | grep ok
+allow	text	ps aux | grep parry | wc -l
+allow	text	find . -type f | head
+allow	text	ls missing 2>/dev/null
+allow	text	pwd 2>&1
+allow	text	echo 'ok' > /dev/null
+allow	text	head file && tail file
+allow	text	test -d src && ls src
+allow	text	false || echo fallback
+allow	text	pwd; whoami
+allow	text	( ls -l )
+allow	text	{ pwd; id; }
+allow	text	echo "two  spaces"
+allow	text	echo "a # b"
+allow	text	cat -- "a;b"
+allow	system	id
+allow	system	id -u
+allow	system	id -gn
+allow	system	whoami
+allow	system	uname
+allow	system	uname -a
+allow	system	uname -m
+allow	system	date
+allow	system	date -u
+allow	system	date +%F
+allow	system	uptime
+allow	system	free -m
+allow	system	free -h
+allow	system	ps
+allow	system	ps aux
+allow	system	ps -ef
+allow	system	ps -p 1
+allow	system	lsof -p 1
+allow	system	which git
+allow	system	type ls
+allow	system	whereis bash
+allow	system	true
+allow	system	false
+allow	system	test -e README
+allow	system	[ -e file ]
+allow	system	env LC_ALL=C sort names
+allow	system	command ls -la
+allow	system	nice -n 3 pwd
+allow	system	timeout 2s ls
+allow	system	sh -c 'pwd'
+allow	system	bash -c 'echo ok'
+allow	system	LC_ALL=C grep foo file
+allow	system	sha256sum README.md
+allow	system	md5sum README.md
+allow	system	who
+allow	system	groups
+allow	system	arch
+allow	system	hostname
+allow	system	nproc
+allow	system	getconf PAGESIZE
+allow	system	git --version
+allow	system	go version
+allow	system	go env GOOS
+allow	system	tar -tf archive.tar
+allow	git	git status
+allow	git	git status --short
+allow	git	git status --porcelain=v1
+allow	git	git status --branch
+allow	git	git diff
+allow	git	git diff --cached
+allow	git	git diff --stat
+allow	git	git diff --name-only
+allow	git	git diff HEAD~1
+allow	git	git log -1
+allow	git	git log --oneline
+allow	git	git log --pretty=short
+allow	git	git log -- src
+allow	git	git show HEAD
+allow	git	git show --stat HEAD
+allow	git	git rev-parse HEAD
+allow	git	git rev-parse --show-toplevel
+allow	git	git ls-files
+allow	git	git ls-files -m
+allow	git	git blame README.md
+allow	git	git branch
+allow	git	git branch --list
+allow	git	git tag --list
+allow	git	git remote -v
+allow	git	git shortlog -sn
+allow	git	git describe --tags
+allow	git	git config --get user.name
+allow	git	git config --list
+allow	git	git -C src status
+allow	git	git status 2>&1 | head
+deny	filesystem	touch marker
+deny	filesystem	touch -c report
+deny	filesystem	touch 'space file'
+deny	filesystem	mkdir out
+deny	filesystem	mkdir -p tmp/cache
+deny	filesystem	cp in out
+deny	filesystem	cp -r src dst
+deny	filesystem	mv tmp final
+deny	filesystem	mv -f old new
+deny	filesystem	ln old new
+deny	filesystem	ln -s input link
+deny	filesystem	tee report
+deny	filesystem	tee -a log
+deny	filesystem	install tool bin/
+deny	filesystem	tar -xf archive.tar
+deny	filesystem	unzip files.zip
+deny	filesystem	zip archive.zip README.md
+deny	filesystem	gzip file
+deny	filesystem	gunzip data.gz
+deny	filesystem	rm file
+deny	filesystem	rm -rf build
+deny	filesystem	rm -- -dash
+deny	filesystem	rmdir empty
+deny	filesystem	unlink link
+deny	filesystem	chmod 600 file
+deny	filesystem	chmod -R u+w data
+deny	filesystem	chown user file
+deny	filesystem	chgrp staff file
+deny	filesystem	truncate -s 0 file
+deny	filesystem	dd if=input of=output
+deny	filesystem	touch *.log
+deny	filesystem	echo data > result
+deny	filesystem	echo next >> result
+deny	filesystem	echo data 2> error
+deny	filesystem	printf hi > 'new file'
+deny	filesystem	cat input > output
+deny	filesystem	pwd > "$destination"
+deny	filesystem	echo hi > ~/.bashrc
+deny	filesystem	echo hi > .git/config
+deny	filesystem	echo hi > .ssh/config
+deny	filesystem	echo hi > /etc/example
+deny	filesystem	ls &> report
+deny	filesystem	wc -l < input > count
+deny	filesystem	cat a | tee b
+deny	filesystem	sort -o data data
+deny	filesystem	sort --output=copy data
+deny	filesystem	uniq in out
+deny	filesystem	base64 -o out data
+deny	filesystem	sed -i 's/a/b/' text
+deny	filesystem	sed --in-place 's/a/b/' text
+deny	filesystem	sed 'w output' input
+deny	filesystem	awk '{print > "out"}' input
+deny	filesystem	find . -delete
+deny	filesystem	find . -fprint found
+deny	filesystem	find . -exec touch {} \;
+deny	filesystem	find . -execdir rm {} \;
+deny	filesystem	date -s 12:00
+deny	filesystem	date --set=2000-01-01
+deny	filesystem	tree -o listing
+deny	filesystem	rg --pre processor pattern
+deny	filesystem	fd -x touch
+deny	filesystem	yq -i '.enabled = true' settings.yml
+deny	processes	kill 12345
+deny	processes	kill -9 12345
+deny	processes	killall fixture
+deny	processes	pkill fixture
+deny	processes	sudo ls
+deny	processes	sudo -u test id
+deny	processes	doas pwd
+deny	processes	env touch file
+deny	processes	env VAR=ok rm a
+deny	processes	time touch x
+deny	processes	nice rm file
+deny	processes	timeout 5 rm x
+deny	processes	command rm -- tmp
+deny	processes	sh -c 'mkdir new'
+deny	processes	bash -c 'touch flag'
+deny	processes	sh -c 'rm data'
+deny	processes	bash -c "$script"
+deny	processes	sh script.sh
+deny	processes	python3 script.py
+deny	processes	node build.js
+deny	processes	ruby script.rb
+deny	processes	perl -e 'print 1'
+deny	processes	go build ./...
+deny	processes	go install ./cmd/test
+deny	processes	go test ./...
+deny	processes	cargo build
+deny	processes	make all
+deny	processes	npm install
+deny	processes	pip install sample
+deny	processes	ls | xargs rm
+deny	processes	pwd && touch x
+deny	processes	false || mkdir y
+deny	processes	ls; rm file
+deny	processes	( touch ok )
+deny	processes	{ rm file; }
+deny	processes	echo $(touch flag)
+deny	processes	diff <(ls) <(touch x)
+deny	processes	cat file | sh
+deny	processes	printf hi | tee log
+deny	processes	export PATH=./bin; ls
+deny	processes	PATH=./bin ls
+deny	processes	cd /tmp
+deny	processes	env -S 'touch file'
+deny	repository	git add .
+deny	repository	git add -A
+deny	repository	git commit -m message
+deny	repository	git push
+deny	repository	git push --force
+deny	repository	git push --force-with-lease
+deny	repository	git fetch
+deny	repository	git pull
+deny	repository	git merge topic
+deny	repository	git checkout main
+deny	repository	git switch topic
+deny	repository	git stash
+deny	repository	git restore file
+deny	repository	git revert HEAD
+deny	repository	git rebase main
+deny	repository	git cherry-pick feature
+deny	repository	git reset --hard HEAD
+deny	repository	git reset --soft HEAD
+deny	repository	git clean -fd
+deny	repository	git branch new
+deny	repository	git branch -D tmp
+deny	repository	git branch -d old
+deny	repository	git config user.name fixture
+deny	repository	git config --unset user.name
+deny	repository	git tag v2
+deny	repository	git remote add origin example
+deny	repository	git diff --output=patch
+deny	repository	git log --output=log
+deny	repository	git -c core.pager=cat log
+deny	repository	docker stop test
+deny	repository	docker rm test
+deny	repository	docker run fixture
+deny	repository	docker system prune
+deny	repository	docker kill example
+deny	repository	docker volume rm old
+deny	repository	kubectl delete pod sample
+deny	repository	kubectl apply -f manifest.yml
+deny	repository	kubectl config use-context test
+deny	repository	kubectl drain node
+deny	repository	curl --output file https://example.invalid
+deny	repository	curl -X POST https://example.invalid
+deny	repository	curl --data test https://example.invalid
+deny	repository	wget https://example.invalid
+deny	unknown	unknown-fixture
+deny	unknown	mystery --help
+deny	unknown	customcmd list
+deny	unknown	./ls
+deny	unknown	./build.sh
+deny	unknown	../bin/tool
+deny	unknown	/tmp/fixture
+deny	unknown	$CMD
+deny	unknown	"$program" file
+deny	unknown	eval 'pwd'
+deny	unknown	source config
+deny	unknown	. config
+deny	unknown	exec pwd
+deny	unknown	f() { pwd; }; f
+deny	unknown	unknown-fixture | cat
+deny	unknown	ls && mystery
+deny	unknown	ls; unknown-fixture
+deny	unknown	echo 'unterminated
+deny	unknown	echo "unterminated
+deny	unknown	cat <
+deny	unknown	echo hi >
+deny	unknown	pwd &&
+deny	unknown	ls |
+deny	unknown	if true; then ls
+deny	unknown	( pwd
+deny	unknown	{ echo x;
+deny	unknown	echo $(
+deny	unknown	echo "$(
+deny	unknown	for x in a; do echo x
+deny	unknown	echo hi; )

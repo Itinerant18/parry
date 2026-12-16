@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -232,11 +233,16 @@ func Analyze(cmd string, readOnlyMode bool) SafetyVerdict {
 func AnalyzeWithPolicy(cmd string, readOnlyMode bool, p Policy) SafetyVerdict {
 	a := newAnalyzer()
 	a.policy = p
-	trimmed := strings.TrimSpace(cmd)
-	if trimmed == "" {
-		return a.finalize(readOnlyMode)
+	// Parse exactly what would run. Unicode whitespace is not shell
+	// whitespace and trimming a trailing newline can alter a here-document.
+	if !utf8.ValidString(cmd) || strings.IndexByte(cmd, 0) >= 0 {
+		a.addHazard("parse_error")
+		a.escalate(RiskUnknownEscalated, "Invalid shell input encoding")
 	}
-	a.parseAndWalk(trimmed, 0)
+	a.parseAndWalk(cmd, 0)
+	if len(a.binaries) == 0 && a.tier == RiskReadOnly {
+		a.escalate(RiskUnknownEscalated, "No executable identified")
+	}
 	return a.finalize(readOnlyMode)
 }
 
@@ -485,7 +491,7 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 
 	// 7. Subcommand-aware tools
 	switch bin {
-	case "awk", "gawk", "sed", "curl", "base64", "find":
+	case "awk", "gawk", "sed", "curl", "base64", "find", "date", "tree", "rg", "fd", "yq":
 		for i, lit := range restLits {
 			if lit == "" && restArgs[i] != "''" && restArgs[i] != "\"\"" {
 				a.escalate(RiskUnknownEscalated, "Dynamic flags or script cannot be verified for "+bin)
@@ -981,6 +987,31 @@ func (a *analyzer) checkArgumentTraps(bin string, args []string) {
 			if strings.Contains(arg, "=") && !strings.HasPrefix(arg, "-") {
 				a.checkEnvAssign(arg)
 			}
+		}
+	case "date":
+		// Numeric date operands can set the system clock on GNU and BSD.
+		for _, arg := range args {
+			if hasShortOrLongFlag([]string{arg}, 's', "--set") ||
+				(len(arg) > 0 && arg[0] >= '0' && arg[0] <= '9') {
+				a.escalate(RiskMutating, "date may set the system clock")
+				break
+			}
+		}
+	case "tree":
+		if hasShortOrLongFlag(args, 'o', "--output") {
+			a.escalate(RiskMutating, "tree can save its listing to disk")
+		}
+	case "yq":
+		if hasShortOrLongFlag(args, 'i', "--inplace") || hasShortOrLongFlag(args, 0, "--in-place") || hasShortOrLongFlag(args, 's', "--split-exp") {
+			a.escalate(RiskMutating, "yq may write output files")
+		}
+	case "rg":
+		if hasShortOrLongFlag(args, 0, "--pre") || hasShortOrLongFlag(args, 'z', "--search-zip") {
+			a.escalate(RiskUnknownEscalated, "rg can invoke external programs")
+		}
+	case "fd":
+		if hasShortOrLongFlag(args, 'x', "--exec") || hasShortOrLongFlag(args, 'X', "--exec-batch") {
+			a.escalate(RiskUnknownEscalated, "fd can execute a command on matches")
 		}
 	case "less", "more":
 		// +cmd runs pager commands at start-up; "!" and "|" reach a shell.

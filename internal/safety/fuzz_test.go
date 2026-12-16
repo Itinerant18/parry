@@ -1,9 +1,11 @@
 package safety
 
 import (
+	"mvdan.cc/sh/v3/syntax"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // FuzzAnalyze checks invariants that must hold for arbitrary input, not just
@@ -85,4 +87,27 @@ func BenchmarkAnalyze(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Use an independent parse of the original bytes, not the verdict's own
+// parse_error marker. Also introduce a guaranteed unknown command.
+func FuzzGuardParser(f *testing.F) {
+	for _, cmd := range []string{"pwd", "unknown-guard-fixture", "echo '", "cat <", "ls\x00", "$cmd", "echo ok; (", "", "# comment", "pwd\n"} {
+		f.Add(cmd)
+	}
+	f.Fuzz(func(t *testing.T, cmd string) {
+		if len(cmd) > 4096 {
+			return
+		}
+		_, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
+		v := Analyze(cmd, false)
+		if v.ApprovalPolicy == PolicyAutoAllow && (err != nil || !utf8.ValidString(cmd) ||
+			strings.ContainsRune(cmd, 0) || len(v.ParsedBinaries) == 0 || v.RiskTier != RiskReadOnly ||
+			slices.Contains(v.DetectedHazards, "parse_error")) {
+			t.Fatalf("auto-allowed %q: %+v", cmd, v)
+		}
+		if Analyze("unknown-guard-fixture; "+cmd, false).ApprovalPolicy == PolicyAutoAllow {
+			t.Fatalf("unknown prefix allowed: %q", cmd)
+		}
+	})
 }

@@ -560,3 +560,35 @@ func TestParseErrorKeepsPrecedingVerdicts(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyRecognizedInputCanAutoAllow(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		auto bool
+	}{
+		{"  pwd \n", true}, {"echo '\u00a0'", true}, {"\u00a0pwd", false}, {"pwd\x00", false},
+		{"", false}, {"# comment", false}, {"echo \xff", false}, {"unknown-guard-fixture", false},
+	} {
+		if v := Analyze(tc.cmd, false); (v.ApprovalPolicy == PolicyAutoAllow) != tc.auto {
+			t.Errorf("%q: %+v", tc.cmd, v)
+		}
+	}
+}
+
+func TestGuardReadToolSideEffects(t *testing.T) {
+	for _, tc := range []struct{ read, sideEffect string }{
+		{"date -u", "date -s 00:00"}, {"date +%F", "date --set=now"}, {"date", "date 12231200"},
+		{"tree -a", "tree -ao listing"}, {"tree -d", "tree $options"},
+		{"rg -i word", "rg --pre=helper word"}, {"rg --files", "rg -z word"},
+		{"fd -e go", "fd -x helper"}, {"fd -H", "fd --exec-batch=helper"},
+		{"yq '.key' f", "yq -i '.key = 2' f"}, {"yq --version", "yq --inplace '.key = 2' f"},
+		{"yq '.' f", "yq --split-exp=.name . f"},
+	} {
+		if v := Analyze(tc.read, true); v.ApprovalPolicy != PolicyAutoAllow {
+			t.Errorf("read %q: %+v", tc.read, v)
+		}
+		if v := Analyze(tc.sideEffect, true); v.ApprovalPolicy != PolicyHardBlock {
+			t.Errorf("effect %q: %+v", tc.sideEffect, v)
+		}
+	}
+}
