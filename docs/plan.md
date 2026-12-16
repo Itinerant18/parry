@@ -216,14 +216,18 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 - [x] Create the independent `gui/` Cargo workspace. Keep routing, policy, review issuance, execution, redaction and model access in `parryd`.
 - [x] Implement all six [daemon methods](parryd.md) in `parry-rpc`, including target selection, streamed stdout and stderr, request correlation and disconnect cancellation.
 - [x] Pass eight unit tests and one integration test against a freshly built Go daemon with a temporary home. Verify Clippy with warnings denied, the uncached Go race suite, Go lint and both stripped static binaries.
-- [ ] Build and display the minimal GPUI shell with mode and connection status, command input and a basic output pane. The GPUI 0.3.0 core compiled. The Wayland/X11 build stopped at missing `pkg-config` and `c++`. The Ghostty binding needs Zig 0.17.x. Stop for review at the tested RPC client.
+- [x] Shipped `parry-rpc` at `742ff0d`. The GPUI shell moved to Stage 6C-2 after the Linux dev headers were installed.
 
-### 8.4 Stage 6C-2 — Deferred terminal grid and interactive cards
+### 8.4 Stage 6C-2 — GPUI window, VT grid and interactive safety cards
 
-- [ ] **Native GPU Terminal Window (`gui/` in Rust):**
-  - Embed **`libghostty-vt` 1.0** (MIT C ABI, `<1 MB`) for VT100 escape sequences and scrollback state.
-  - Render glyphs and inline approval overlays at 120fps with **Rust + `GPUI`** (Metal/Vulkan), coalescing PTY frames at ~4 ms intervals so large outputs never stall the UI.
-  - Connect exclusively to `parryd` over the Unix socket so zero safety or LLM logic is duplicated.
+- [x] Build the GPUI 0.3.0 native backend (Wayland and X11) on WSL2 Ubuntu after installing the dev headers.
+- [x] Connect `parry-gui` to `parryd` through `parry-rpc` on `~/.parry/parryd.sock`. `--socket PATH` selects another socket. `--spawn-daemon` starts `parryd` (sibling binary, then PATH) when the default socket does not answer.
+- [x] Status strip: clickable mode badge (`[RO]`/`[RW]`/`[PLAN]`, Ctrl+M) through `session.set_mode`, daemon connection state, sandbox and cwd.
+- [x] Terminal viewport using `alacritty_terminal` 0.26.0 behind the `VtEngine` trait ([ADR-020](Memory.md)). Streamed stdout and stderr from `exec.run` are bottom-anchored with wheel scrollback.
+- [x] Left-bar safety card in the DESIGN.md style shows the tier badge, command, summary, flag tokens, policy, mode, sandbox, cwd and reasons. Approve and Deny are available, with typed `CONFIRM` for DESTRUCTIVE and UNKNOWN. Approve is disabled for hard blocks and when no approval was issued.
+- [x] The input bar routes through `session.route`: shell commands to `safety.analyze`, English to `planner.plan`, and `:ro`/`:rw`/`:plan` to `set_mode`. Ctrl+C or Cancel disconnects running work, and the next command opens a new read-only session.
+- [x] Headless tests: 23 state and VT tests and 4 worker tests against a scripted socket, plus the existing 9 `parry-rpc` tests. Clippy runs with warnings denied, and fmt and the release build pass.
+- [ ] Not yet built: two-phase target picker, `diagnose.error` card, `??` explain, clipboard paste, a Rust CI job, and 120 fps measurement on real GPU hardware. WSLg used Mesa software rendering.
 
 ## 9. Final Pre-Launch Sign-Off Checklist
 

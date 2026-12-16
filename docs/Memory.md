@@ -2,7 +2,7 @@
 
 **Last Updated:** December 16, 2026
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Stage 6C-1 paused for review after the Rust RPC client passed verification. The native GPUI shell is blocked on WSL2 build prerequisites. Stage 6C-2 remains deferred. [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) at `200251f` is the published release. The Homebrew tap and earlier Stage 1 timing check remain open.
+**Active Phase:** Stage 6C-2 (`parry-gui`) is committed. A user ran it under WSLg and the window rendered. Stage 6C-1 (`parry-rpc`) shipped at `742ff0d`. [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) at `200251f` is the published release. The Homebrew tap and earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -29,6 +29,7 @@
 | **Note** | **Protected paths and raw typed commands** | As in v0.1 Flow 2, raw commands typed in `[RW]` run without a prompt unless `hard_block`, so a protected path only escalates AI-proposed commands (to CONFIRM) and blocks writes in `:ro`. Verified live in a repository with a `.parry.yaml`. |
 | **ADR-017** | **Parse errors keep what precedes them (Stage 5)** | On a syntax error the analyzer still escalates to UNKNOWN (`parse_error`). It also walks every statement `Parser.Stmts` parsed before the error, because a shell runs those first. Trailing junk cannot lift a hard block or lower a preceding `rm -rf`. Found by `FuzzAnalyze`. |
 | **ADR-018** | **Per-connection daemon sessions (Stage 6A)** | The local socket checks the peer UID. Each connection starts in read-only mode with an independent cwd, bounded history, approval, discovery and diagnosis state. RPC requires explicit confirmation even for reads. A trusted same-user client collects consent. |
+| **ADR-020** | **GUI VT engine: `alacritty_terminal` 0.26.0 behind `VtEngine` (Stage 6C-2)** | `libghostty-vt` needs Zig 0.17.x, which would be a third toolchain next to Go and Rust. `alacritty_terminal` (Apache-2.0, pure Rust, default features off) builds with Cargo alone. All grid access goes through the `parry-gui` `VtEngine` trait (`feed`, `resize`, `scroll`, `rows`), so moving to Ghostty later touches one file. Terminal replies (DA, OSC 52, title) go to `VoidListener` and are never written back. |
 | **ADR-019** | **Shared launch gate** | Both frontends use `internal/core.Gate` to consume an exact, single-use 60-second approval, re-check AST policy and require a successful pre-launch audit for non-read-only commands. The daemon refuses read-only runs when the kernel sandbox is unavailable. |
 
 ## 2. Current Implementation Inventory
@@ -55,7 +56,7 @@
 | `cmd/parryd/`, `internal/core/` | **Verified on Linux (Stage 6A)** | [Six JSON-RPC methods](parryd.md), same-user Unix socket, redacted stream notifications, shared approval checks and provider resolution. Build with `make daemon`. |
 | `cmd/parry/check.go`, `agents.go`, `mcp.go` | **Verified on Linux (Stage 6B)** | [Agent hooks and MCP](agents.md) share policy, audit and sandboxed capture without starting providers. |
 | [`gui/crates/parry-rpc`](../gui/README.md) | **Verified on Linux (Stage 6C-1)** | Standalone Cargo workspace, typed Unix socket client, six methods and disconnect cancellation. |
-| `gui/crates/parry-gui` | **Blocked before implementation** | GPUI native backend and Ghostty prerequisites are missing. No grid or interactive cards yet. |
+| [`gui/crates/parry-gui`](../gui/README.md) | **Verified on WSLg (Stage 6C-2)** | GPUI 0.3.0 window (Wayland and X11), status strip, `alacritty_terminal` viewport, safety cards and input bar over `parry-rpc`. 23 unit and 4 worker tests run headless. WSLg smoke: window opened, keyboard approvals reached parryd. Pixel capture was not possible. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
 
@@ -137,9 +138,19 @@
 20. Stage 6C-1 bootstrap checkpoint on WSL2 Ubuntu 24.04.
     - Installed user-local stable Rust and Cargo 1.100.1, Clippy and rustfmt without changing shell profiles. Source `$HOME/.cargo/env`. System packages were left unchanged.
     - WSLg exposes `:0`, `wayland-0` and `/dev/dxg`. Both OpenGL and Vulkan reported CPU rendering through Mesa llvmpipe. The GPUI 0.3.0 core and default platform probe built, but enabling `gpui_platform` features `wayland` and `x11` failed in Fontconfig and FreeType. Check the [native prerequisites](../gui/README.md) before resuming.
-    - `ghostty-vt-sys` 0.9.0 for libghostty-vt 1.0.1 resolved but could not find Zig 0.17.x. `alacritty_terminal` 0.26.0 compiled in isolation. No VT dependency was adopted. Retain Ghostty as the first choice and revisit the fallback only if the native build remains blocked.
+    - `ghostty-vt-sys` 0.9.0 for libghostty-vt 1.0.1 resolved but could not find Zig 0.17.x. `alacritty_terminal` 0.26.0 compiled in isolation. Superseded by ADR-020 in Stage 6C-2.
     - Rust verification passed eight unit tests, one real-daemon integration test, formatting and Clippy with warnings denied. The test used Bubblewrap and a temporary HOME and verified separate sessions, stale approval refusal, both output streams and process termination on drop. Planner and diagnosis response shapes were tested with local fixtures.
     - The uncached Go race suite and lint passed. Static linux/amd64 builds measured 8,425,634 bytes for `parry` and 7,495,842 bytes for `parryd`. No Go changes or protocol fixes were needed.
+
+21. Stage 6C-2 `parry-gui` checkpoint on WSL2 Ubuntu 24.04.
+    - With the dev headers installed, `gpui_platform` 0.3.0 with `wayland` and `x11` builds. `open_window` returns a `Task`. Await it and exit on error, because no logger is installed and `detach_and_log_err` stays silent.
+    - All logic lives in headless modules. `state` covers routing, mode toggle, card gating and keyboard grammar. `vt` wraps `alacritty_terminal`. `worker` owns the blocking client on a thread. A test against a scripted socket covers stream, server error, cancel with a fresh session, and stale reviews. `cargo test` passes with `DISPLAY` and `WAYLAND_DISPLAY` unset.
+    - Card gating: no `approval_id` or `hard_block` disables Approve. DESTRUCTIVE, UNKNOWN_ESCALATED or `type_confirm` needs exactly `CONFIRM`. Others send `yes`. Read-only cards default to Enter = yes and mutating cards to Enter = no. Cards ignore keys for 400 ms after display, and auto-repeat never answers them. Keys typed while parryd is busy are dropped. This is the GUI equivalent of the CLI stdin drain. Control and bidi characters in commands display as escapes.
+    - The daemon streams `\n` without a PTY. `feed_output` adds the CR, or the VT staircases.
+    - Release binary: 40.6 MB, or 29.8 MB stripped. It is outside the Go 15 MB budget. Under WSLg the renderer is Mesa software (`ZINK: failed to choose pdev`) and RSS was about 175 MB with the window open. Measure again on real GPU hardware.
+    - The WSLg window appears as an `msrdc` window titled `[WARN:COPY MODE] parry (Ubuntu)`. GDI capture (`CopyFromScreen`, `PrintWindow`) returned other windows or black, even for `glxgears`, so no screenshot exists. Windows `SendKeys` reached the app. The audit showed `pwd` approved with exit 0 and `curl … | sh` hard-blocked and not executed. GUI cancel was not confirmed from the audit.
+    - A user screenshot showed the window rendering correctly. `cd..` routes to the planner. Ollama hung on `localhost:11434`, so the request waited for the 3-minute provider timeout. The GUI now explains planner waits and offers Ctrl+C or the `!` prefix.
+    - Not built: target picker, `diagnose.error`, `??` explain, paste, Rust CI job.
 
 ## 4a. Post-`v0.2` Backlog
 
