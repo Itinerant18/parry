@@ -55,3 +55,48 @@ func TestVerifyAuditCheckpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditHistoryMutation(t *testing.T) {
+	l := &Logger{Path: filepath.Join(t.TempDir(), "audit.jsonl")}
+	for _, cmd := range []string{"pwd", "ls", "id", "date"} {
+		if err := l.LogIntent(Entry{Command: cmd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, _, checkpoint, err := l.Verify("")
+	if err != nil || n != 4 {
+		t.Fatal(n, err)
+	}
+	data, err := os.ReadFile(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	join := func(ids ...int) []byte {
+		var b []byte
+		for _, i := range ids {
+			b = append(b, lines[i]...)
+		}
+		return b
+	}
+	for name, changed := range map[string][]byte{
+		"edit":   bytes.Replace(data, []byte("\"ls\""), []byte("\"wc\""), 1),
+		"delete": join(0, 2, 3), "delete head": join(1, 2, 3),
+		"reorder": join(0, 2, 1, 3), "duplicate": join(0, 1, 1, 2, 3),
+		"partial": data[:len(data)-5], "all": nil, "truncate": join(0, 1, 2),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(l.Path, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := l.Verify(checkpoint); err == nil {
+				t.Fatal("accepted corrupted log with trusted checkpoint")
+			}
+			// A whole-record truncation is a valid prefix in isolation.
+			_, _, _, err := l.Verify("")
+			if (err == nil) != (name == "truncate") {
+				t.Fatalf("unexpected unanchored result: %v", err)
+			}
+		})
+	}
+}
