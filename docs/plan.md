@@ -240,6 +240,12 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 - [x] Add [local blast-radius estimates](guard.md#blast-radius-preview), bind derived copy and move destinations, escalate broad or unknown writes and validate Docker discovery before selection.
 - [ ] Verify live remote resource identity and recursive tree changes before claiming comprehensive impact counts.
 
+### v0.4.0 release and Windows Terminal setup
+
+- [x] Publish [v0.4.0](https://github.com/Itinerant18/parry/releases/tag/v0.4.0) at `08c29ef` after [CI](https://github.com/Itinerant18/parry/actions/runs/49780572785). Verify the [release workflow](https://github.com/Itinerant18/parry/actions/runs/49781027102), four Linux and macOS archives and `checksums.txt`.
+- [x] Repeat the uncached race suite, offline eval (25/25), 30-second AST fuzz run, lint and vulnerability scan in WSL2 Ubuntu. GoReleaser check, clean snapshot and actionlint passed. All eight binaries use `CGO_ENABLED=0` and fit under 15 MB. See [release measurements](Memory.md#v040-release-and-windows-terminal).
+- [x] Add the [Windows Terminal profile](../README.md#windows-terminal-desktop-setup) on `master` after the v0.4.0 tag. Verify preflight refusal without the Linux CLI, successful installation with it, and an unchanged Windows Terminal settings file.
+
 ## 9. Final Pre-Launch Sign-Off Checklist
 
 | Gate | Verification Command / Check | Target |

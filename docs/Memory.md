@@ -2,7 +2,7 @@
 
 **Last Updated:** December 16, 2026
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active Phase:** Go terminal polish (router + prompt) is committed. Rust GUI work is paused. Stage 6C-2 (`parry-gui`) is committed at `01955db`. A user ran it under WSLg and the window rendered. Stage 6C-1 (`parry-rpc`) shipped at `742ff0d`. [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0) at `200251f` is the published release. The Homebrew tap and earlier Stage 1 timing check remain open.
+**Active phase** — [v0.4.0](https://github.com/Itinerant18/parry/releases/tag/v0.4.0) shipped at `08c29ef`. Windows Terminal setup follows on `master`. The Rust GUI remains paused at Stage 6C-2. The Homebrew tap and earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -173,6 +173,23 @@
       - `GOOS=darwin` builds.
     - **One-word typos:** In `[RW]`, `gti` and `cd..` exit 127 at once with no planner call. In `:ro` and `:plan`, `gti` shows an `UNKNOWN_ESCALATED` `[BLOCKED]` card. Two-word typos (`gti status`) still go to AI as specified, and wait on the planner.
     - **Performance:** Startup is at parity with HEAD. tmux first prompt was 26.5 ms vs 28.8 ms, and interleaved piped medians were 9.5 vs 8.9 ms on `/mnt/c`. On ext4 they were 21.1 vs 21.1 ms. `--version` takes 2.0 ms and idle RSS is 12.9 MB. Both tmux figures include tmux polling overhead.
+
+### v0.4.0 release and Windows Terminal
+
+On December 16, 2026, [CI](https://github.com/Itinerant18/parry/actions/runs/49780572785) passed for `08c29ef`. The annotated [v0.4.0 tag](https://github.com/Itinerant18/parry/releases/tag/v0.4.0) triggered [GoReleaser](https://github.com/Itinerant18/parry/actions/runs/49781027102). All four downloaded archives matched [checksums.txt](https://github.com/Itinerant18/parry/releases/download/v0.4.0/checksums.txt). The eight executables reported the expected revision, OS, CPU and `CGO_ENABLED=0`. The Linux amd64 CLI printed `parry 0.4.0` under WSL2.
+
+| Target | `parry` bytes | `parryd` bytes |
+| --- | ---: | ---: |
+| Linux amd64 | 8,573,090 | 7,577,762 |
+| Linux arm64 | 7,930,018 | 7,012,514 |
+| macOS amd64 | 8,739,696 | 7,721,952 |
+| macOS arm64 | 8,114,114 | 7,137,954 |
+
+All eight stayed under 15 MB. Linux ELF binaries are static. The macOS Mach-O binaries link libSystem, libresolv, CoreFoundation and Security. Native macOS execution remains unverified.
+
+The desktop readiness run used WSL2 Ubuntu 24.04 and Go 1.26.12. Uncached race tests passed, the offline eval passed 25/25 and `FuzzAnalyze` passed 262,996 executions in the 30-second run. Lint reported zero issues and govulncheck reported no known vulnerabilities. GoReleaser 2.20.6 validated the configuration and built four `0.4.1-next` snapshot archives in an isolated checkout. All four snapshot checksums passed. Actionlint 1.7.12 passed.
+
+The [Windows Terminal fragment](../contrib/windows-terminal/parry.json) was added after the tag. Its [installer](../contrib/windows-terminal/install.ps1) uses the first WSL executable on PATH, since Windows can expose both System32 and an app alias. With no CLI on Ubuntu's login PATH, installation stopped before copying. With the released CLI installed, the fragment matched the source byte for byte and the settings file hash stayed unchanged. The [Microsoft fragment format](https://learn.microsoft.com/en-us/windows/terminal/json-fragment-extensions) uses a separate profile and scheme. [Current Windows Terminal versions support `~` for WSL home](https://learn.microsoft.com/en-us/windows/terminal/troubleshooting).
 
 ## 4a. Post-`v0.2` Backlog
 

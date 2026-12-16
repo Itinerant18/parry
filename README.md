@@ -1,6 +1,6 @@
 # parry
 
-**Say it in English. Run it safely.** `parry` is a single static Go binary that
+**Say it in English. Run it safely.** `parry` is a standalone Go binary that
 wraps your shell: normal commands pass straight through, plain-English requests
 go to a local model, and *every* command a model proposes is checked by a
 deterministic AST safety gate before it can run.
@@ -27,13 +27,14 @@ A scripted terminal demo lives in [`docs/demo.tape`](docs/demo.tape) (render it 
 - **Local-first AI.** Ollama or `llama-server` on your GPU by default; OpenAI,
   Gemini and Anthropic are explicit opt-ins. No silent cloud fallback, secrets
   scrubbed before every request, a vendor key only ever goes to that vendor.
-- **Tiny and fast.** One dependency-light static binary, ~8 MB, ~6 ms to a
+- **Tiny and fast.** One standalone binary, ~8 MB, ~6 ms to a
   prompt, ~8.6 MB idle memory.
 
 ## Quickstart
 
 The [v0.4.0 downloads](https://github.com/Itinerant18/parry/releases/tag/v0.4.0)
-include Linux and macOS archives for amd64 and arm64. Match the archive to
+include Linux and macOS archives for amd64 and arm64. The Linux binaries
+are static. The macOS binaries use system libraries. Match the archive to
 your system, check its SHA-256 against `checksums.txt`, and extract it.
 Run `./parry --version` from the extracted directory or put `parry` on
 your PATH. The CLI works on its own. You can also install it
@@ -56,7 +57,32 @@ On Ubuntu 24.04 / WSL2, install `bubblewrap` for the kernel sandbox
 (`sudo apt-get install bubblewrap`). Without a working sandbox parry says
 `[AST-ONLY]` and disables everything that depends on it.
 
+## Windows Terminal desktop setup
+
+Install the Linux `parry` binary in the WSL2 distribution named `Ubuntu`.
+Put it on the Bash login `$PATH`, for example in `~/.local/bin` if that
+directory is on your path. The profile was added after the v0.4.0 release.
+From a checkout of `master`, run this command in Windows PowerShell.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\contrib\windows-terminal\install.ps1
+```
+
+Restart Windows Terminal and choose **parry** from the new tab menu.
+It opens a normal Parry session in your Ubuntu home directory (`~`).
+The [installer](contrib/windows-terminal/install.ps1) checks WSL and the
+CLI before copying a per-user [profile and dark color scheme](contrib/windows-terminal/parry.json).
+It leaves `settings.json` alone. If the installer cannot find the CLI, run
+`wsl.exe -d Ubuntu -- bash -lc "type -P parry"` to check the login path.
+To uninstall the profile, remove
+`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\parry\parry.json`
+and restart Terminal.
+
 ## Using it
+
+In v0.4.0, Parry indexes `$PATH` in the background. As you type, the
+live prompt pill shows `sh` for shell routing or `ai` for model requests.
+Use `!` or `?` to override the route before pressing Enter.
 
 ```text
 [RW] repo ❯ git status                       # shell passthrough, no prompt
@@ -74,6 +100,8 @@ On Ubuntu 24.04 / WSL2, install `bubblewrap` for the kernel sandbox
 | `:pty` | Persistent bash for your raw `[RW]` commands (env, aliases, cwd persist) |
 | `:undo` | Review and run the last rollback hint (re-checked, re-approved) |
 | `:audit` | Path of the redacted JSONL audit log |
+| Up / Down | Recall previous commands or return to your draft |
+| Tab | Complete a command or path and show matching candidates |
 | `Ctrl+R` | Fuzzy search approved command history |
 
 ### Guarded sessions
@@ -106,8 +134,14 @@ parry preview --json 'cp report.txt archive/'
 
 Pass the complete shell command as one quoted argument. Parry inspects the
 local filesystem without running the command or calling a model. Guarded
-reviews recheck the same targets at launch. Unknown impact and more than eight
-direct targets require typed confirmation for mutations. See the
+reviews use the [`internal/core` Impact estimate](internal/core/impact_unix.go)
+and a [launch snapshot](internal/core/snapshot_unix.go). Parry rechecks
+file identities, symlinks and supported glob matches just before launch.
+Changes invalidate the approval. A time-of-check to time-of-use (TOCTOU)
+race is still possible between that last check and execution.
+
+Guarded writes require typed confirmation when impact is unknown or the
+command has more than eight direct targets. See the
 [preview rules and limits](docs/guard.md#blast-radius-preview).
 
 ### Machine mode

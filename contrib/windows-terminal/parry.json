@@ -1,0 +1,36 @@
+{
+  "profiles": [
+    {
+      "guid": "{ef6e8dae-5f76-5a73-81f8-5ab2980068c1}",
+      "name": "parry",
+      "commandline": "wsl.exe -d Ubuntu -- bash -lc \"exec parry\"",
+      "startingDirectory": "~",
+      "colorScheme": "parry"
+    }
+  ],
+  "schemes": [
+    {
+      "name": "parry",
+      "background": "#0F172A",
+      "foreground": "#E2E8F0",
+      "cursorColor": "#38BDF8",
+      "selectionBackground": "#334155",
+      "black": "#0F172A",
+      "red": "#F87171",
+      "green": "#4ADE80",
+      "yellow": "#FBBF24",
+      "blue": "#60A5FA",
+      "purple": "#C084FC",
+      "cyan": "#38BDF8",
+      "white": "#E2E8F0",
+      "brightBlack": "#94A3B8",
+      "brightRed": "#F87171",
+      "brightGreen": "#4ADE80",
+      "brightYellow": "#FBBF24",
+      "brightBlue": "#60A5FA",
+      "brightPurple": "#D8B4FE",
+      "brightCyan": "#38BDF8",
+      "brightWhite": "#F8FAFC"
+    }
+  ]
+}
