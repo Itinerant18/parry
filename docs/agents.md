@@ -1,7 +1,7 @@
 # Agent guardrails
 
-Build from this checkout and put the resulting `parry` on the client's trusted PATH.
-Both entry points run locally without a model or `parryd`. The v0.2.0 release predates them.
+[Install Parry](GETTING_STARTED.md#install) and put `parry` on the client's trusted PATH.
+Both entry points run locally without a model or `parryd`.
 
 ## Shell hooks
 
