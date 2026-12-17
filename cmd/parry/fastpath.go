@@ -17,6 +17,7 @@ var portInLine = regexp.MustCompile(`:(\d{1,5})\b`)
 // model call. It only ever returns text: nothing here is auto-fixable, and
 // nothing suggests sudo as an action parry would take.
 func fastDiagnosis(cmd string, res exec.Result, sandboxed bool, goos string, lookPath func(string) (string, error)) (llm.ErrorDiagnosis, bool) {
+
 	// stderr only: command output on stdout must not steer the diagnosis.
 	out := res.Stderr
 	lower := strings.ToLower(out)
@@ -48,11 +49,16 @@ func fastDiagnosis(cmd string, res exec.Result, sandboxed bool, goos string, loo
 		}
 		if port := busyPort(out); port != "" {
 			inspect := fmt.Sprintf("ss -ltnp 'sport = :%s'", port)
-			if goos == "darwin" {
+			switch goos {
+			case "windows":
+				inspect = "netstat -ano | findstr :" + port
+			case "darwin":
 				inspect = fmt.Sprintf("lsof -nP -iTCP:%s -sTCP:LISTEN", port)
 			}
 			d.RootCause = fmt.Sprintf("Port %s is already in use.", port)
 			d.ManualNextSteps = []string{"Find the owner: " + inspect}
+		} else if goos == "windows" {
+			d.ManualNextSteps = []string{"List listening ports: netstat -ano"}
 		} else {
 			d.ManualNextSteps = []string{"List listening ports: ss -ltnp (Linux) or lsof -nP -iTCP -sTCP:LISTEN (macOS)"}
 		}
@@ -68,6 +74,9 @@ func fastDiagnosis(cmd string, res exec.Result, sandboxed bool, goos string, loo
 	// "Permission denied (publickey)" is an ssh/git auth failure, not file
 	// permissions: leave it to the model.
 	case (strings.Contains(lower, "permission denied") || strings.Contains(lower, "eacces")) && !strings.Contains(lower, "publickey"):
+		if goos == "windows" {
+			return llm.ErrorDiagnosis{ErrorCategory: "permission_denied", RootCause: "Windows denied access.", ManualNextSteps: []string{"Inspect permissions with icacls <path>."}}, true
+		}
 		return llm.ErrorDiagnosis{
 			ErrorCategory:    "permission_denied",
 			RootCause:        "The current user lacks permission for a file, directory or port.",
@@ -131,6 +140,9 @@ var windowsEquivalents = map[string][2]string{
 }
 
 func windowsEquivalent(bin, goos string) string {
+	if goos == "windows" {
+		return ""
+	}
 	e, ok := windowsEquivalents[strings.TrimSuffix(strings.ToLower(bin), ".exe")]
 	if !ok {
 		return ""
@@ -144,7 +156,7 @@ func windowsEquivalent(bin, goos string) string {
 // windowsHint is the local answer for a raw shell command that failed with
 // 127, which never reaches the model.
 func windowsHint(cmd string, res exec.Result, goos string, lookPath func(string) (string, error)) string {
-	if res.ExitCode != 127 {
+	if goos == "windows" || res.ExitCode != 127 {
 		return ""
 	}
 	bin := missingBinary(cmd, lookPath)
@@ -187,6 +199,8 @@ func installHints(bin, goos string, lookPath func(string) (string, error)) []str
 	}
 	hint := "Install the package that provides " + strconv.Quote(bin) + " with your package manager."
 	switch {
+	case goos == "windows":
+		hint = "Check PATH with where.exe " + strconv.Quote(bin)
 	case goos == "darwin" && has("brew"):
 		hint = "Try: brew install " + bin
 	case has("apt-get"):

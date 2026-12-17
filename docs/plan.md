@@ -5,6 +5,15 @@
 **Companion Specs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md`  
 **Target Stack:** Go 1.23+ (`mvdan.cc/sh/v3` + Bubble Tea + `creack/pty` + `llama.cpp` / Ollama)
 
+## Native Windows CLI · December 17, 2026
+
+- [x] Build the CLI for Windows amd64 and arm64 with the existing Go modules.
+- [x] Add native shell selection, console handoff, Job Object cleanup and a session directory stack.
+- [x] Check Windows ACLs, bind approval to file identity and preview literal targets.
+- [x] Route Windows PATH names and use the active shell in model requests.
+- [x] Add native Windows CI, CLI ZIPs and an independent Windows Terminal profile.
+- [ ] Review before release. Keep the daemon, persistent PTY and kernel sandbox on Unix.
+
 ## 1. Execution Rules & Definition of Done
 
 Every stage below is ordered **safety-first, LLM-second, TUI-third, GUI-last** so each layer is independently verifiable before adding complexity.

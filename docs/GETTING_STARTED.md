@@ -8,7 +8,8 @@ or `:setup` inside Parry. [Pick a provider](#ai-provider-setup) or choose **0**
 to stay offline. Shell commands work immediately, even if you skip setup.
 
 This guide covers the [v0.5.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.5.0),
-which includes `parry init`, `:setup` and the Windows Terminal profile.
+which includes `parry init`, `:setup` and the WSL2 profile. The native Windows
+instructions apply to this checkout and future releases with Windows ZIPs.
 See the [v0.4.0 measured results](../README.md#v040-measurements).
 
 [Install](#install) · [Providers](#ai-provider-setup) · [First two minutes](#first-two-minutes) ·
@@ -152,6 +153,52 @@ Bash on Ubuntu. Skip it if a new login shell already finds Parry.
 ```
 
 ### Windows Terminal desktop setup
+
+#### Native Windows
+
+Use a regular PowerShell window in this checkout with Go 1.25 or newer.
+Go selects x64 (`amd64`) or ARM64 (`arm64`) from the installed toolchain.
+
+```powershell
+$env:CGO_ENABLED = '0'
+go build -trimpath -ldflags="-s -w" -o parry.exe ./cmd/parry
+.\parry.exe --version
+.\parry.exe preview --json "Remove-Item -Recurse temp"
+.\parry.exe init
+.\parry.exe
+```
+
+You can also run `parry.exe` from CMD. For a release with Windows artifacts,
+verify the matching `parry_<version>_windows_amd64.zip` or
+`parry_<version>_windows_arm64.zip` against `checksums.txt` with
+`Get-FileHash -Algorithm SHA256`, then extract it to a permanent folder.
+The Windows ZIP contains the CLI. The daemon runs on Linux and macOS.
+
+To add a profile, run the installer from the checkout with the path to the
+executable you plan to keep. You can omit `-Executable` when it is on PATH.
+
+```powershell
+.\contrib\windows-terminal\install.ps1 -Native -Executable .\parry.exe
+```
+
+Restart Windows Terminal and select **parry (native)**. The installer writes
+a separate [fragment](../contrib/windows-terminal/parry-native.json) and leaves
+the WSL profile alone.
+
+Commands use `pwsh.exe`, then Windows PowerShell, then `cmd.exe` in order of
+availability. PowerShell runs with `-NoProfile`. Commands start fresh processes.
+Parry keeps the directory and stack for standalone commands such as
+`cd "C:\Program Files"`, `pushd ..`, `dirs`, `popd` and `cd -`. Interactive tools
+use the console directly. Persistent `:pty` and `--pty` are unavailable.
+
+**Safety on Windows.** Ordinary `:ro` uses static checks alone. There is no
+kernel sandbox, so automatic reads and two-phase discovery stay disabled.
+`--guard` starts in read-only mode and blocks execution until you choose
+`:rw`. Writes then require approval. Preview lists literal targets when it
+can verify them. Expressions, wildcards and recursive contents may have
+unknown impact. Use WSL2 with working Bubblewrap for kernel-enforced reads.
+
+#### Ubuntu in WSL2
 
 1. Install [Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/install).
    On Windows 11 or Windows 10 build 19041 or newer, run the following in
@@ -465,9 +512,14 @@ See [guard behavior and limits](guard.md).
 
 ### User file
 
-The default location is `~/.config/parry/config.yaml`. An absolute
+Native Windows stores `config.yaml` and `credentials` in
+`%APPDATA%\parry`, with the audit log in `%USERPROFILE%\.parry\audit.jsonl`.
+Setup uses a private Windows access control list. Files must belong to your
+account. Linked files and grants to unrelated accounts are rejected.
+
+On Linux and macOS the default location is `~/.config/parry/config.yaml`. An absolute
 `XDG_CONFIG_HOME` moves it to `$XDG_CONFIG_HOME/parry/config.yaml`.
-Setup writes the settings file with mode `0600` and stores pasted keys separately
+On Unix, setup writes the settings file with mode `0600` and stores pasted keys separately
 in `credentials` beside it. This is a plaintext file protected by OS permissions.
 Parry requires a user-owned `0700` directory and user-owned `0600` credentials file.
 Keys never go into setup history, the audit log or YAML. The process environment
@@ -703,7 +755,11 @@ sandbox permissions so it probes again.
 
 ### Why is the Windows profile missing or closing immediately?
 
-Run these checks in Windows PowerShell.
+For **parry (native)**, check the executable path in
+`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\parry\parry-native.json`.
+Run the native installer again if you moved the executable.
+
+For the WSL2 profile, run these checks in Windows PowerShell.
 
 ```powershell
 wsl.exe -l -v

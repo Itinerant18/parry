@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 func TestPrivateScrubbedAppend(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(home, ".parry")
 	path := filepath.Join(dir, "audit.jsonl")
 	value := strings.Repeat("xY3_", 10)
@@ -43,7 +45,7 @@ func TestPrivateScrubbedAppend(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.Mode().Perm() != want {
+			if runtime.GOOS != "windows" && info.Mode().Perm() != want {
 				t.Fatalf("mode %o, want %o", info.Mode().Perm(), want)
 			}
 		}
@@ -78,6 +80,7 @@ func TestRejectLinkedAuditPaths(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			if kind == "directory" {
 				if err := os.Symlink(t.TempDir(), filepath.Join(home, ".parry")); err != nil {
 					t.Fatal(err)

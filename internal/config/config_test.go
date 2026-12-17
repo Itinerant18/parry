@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,13 +17,15 @@ func env(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("APPDATA", filepath.Join(home, ".config"))
 	return filepath.Join(home, ".config", "parry", "config.yaml")
 }
 
 func write(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := privateDir(filepath.Dir(path)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(body), mode); err != nil {
@@ -115,6 +118,9 @@ func TestUserConfigRejects(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := env(t)
+			if runtime.GOOS == "windows" && tc.mode&0022 != 0 {
+				t.Skip("POSIX mode bits; Windows has separate ACL tests")
+			}
 			write(t, path, tc.body, tc.mode)
 			_, err := Load(t.TempDir())
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -142,7 +148,7 @@ func TestRepoConfigAddsPolicy(t *testing.T) {
 		t.Fatalf("protected paths: %v", l.Policy.ProtectedPaths)
 	}
 	// The merged policy only ever tightens.
-	v := safety.AnalyzeWithPolicy("echo x > "+filepath.Join(dir, "deploy/keys/id"), false, l.Policy)
+	v := safety.AnalyzeNative("echo x > "+filepath.Join(dir, "deploy/keys/id"), false, l.Policy)
 	if v.RiskTier != safety.RiskDestructive {
 		t.Fatalf("protected path not enforced: %+v", v)
 	}

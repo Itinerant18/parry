@@ -1,3 +1,5 @@
+//go:build unix
+
 // Command parryd serves the headless Parry core to local, same-user clients.
 package main
 

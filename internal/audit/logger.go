@@ -46,17 +46,7 @@ func NewDefaultLogger() (*Logger, error) {
 		return nil, err
 	}
 	dir := filepath.Join(home, ".parry")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, errors.New("audit directory must be a real directory")
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := secureDirectory(dir); err != nil {
 		return nil, err
 	}
 	return &Logger{Path: filepath.Join(dir, "audit.jsonl")}, nil
@@ -108,9 +98,7 @@ func (l *Logger) appendEntry(e Entry, durable bool) error {
 	if err != nil {
 		return err
 	}
-	if err = f.Chmod(0o600); err == nil {
-		err = appendLinked(f, e, durable)
-	}
+	err = appendLinked(f, e, durable)
 	if err == nil && durable {
 		err = f.Sync()
 	}

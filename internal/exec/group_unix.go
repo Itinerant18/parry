@@ -3,12 +3,18 @@
 package exec
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func prepareProcessGroup(c *exec.Cmd) {
@@ -67,4 +73,106 @@ func exitCodeFromErr(err error) int {
 		return exitErr.ExitCode()
 	}
 	return 1
+}
+
+// Only intercept a standalone builtin with literal arguments. In particular
+// never discard a redirect, assignment, substitution or second statement.
+func directoryArgs(command string) ([]string, bool) {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil || len(f.Stmts) != 1 {
+		return nil, false
+	}
+	st := f.Stmts[0]
+	call, ok := st.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || len(call.Assigns) != 0 || len(st.Redirs) != 0 || st.Background || st.Negated || st.Coprocess {
+		return nil, false
+	}
+	args := []string{call.Args[0].Lit()}
+	switch args[0] {
+	case "cd", "pushd", "popd", "dirs":
+	default:
+		return nil, false
+	}
+	if args[0] == "cd" && len(call.Args) > 1 && strings.HasPrefix(call.Args[1].Lit(), "-") && call.Args[1].Lit() != "-" && call.Args[1].Lit() != "--" {
+		return nil, false
+	}
+	for _, w := range call.Args[1:] {
+		var b strings.Builder
+		for _, part := range w.Parts {
+			switch p := part.(type) {
+			case *syntax.Lit:
+				val := strings.ReplaceAll(p.Value, "\\ ", " ")
+				if strings.ContainsAny(val, "\\*?[]{}") {
+					return nil, false
+				}
+				if b.Len() == 0 && strings.HasPrefix(val, "~") {
+					if val != "~" && !strings.HasPrefix(val, "~/") {
+						return nil, false
+					}
+					if os.Getenv("HOME") == "" {
+						return nil, false
+					}
+					val = os.Getenv("HOME") + val[1:]
+				}
+				b.WriteString(val)
+			case *syntax.SglQuoted:
+				if p.Dollar {
+					return nil, false
+				}
+				b.WriteString(p.Value)
+			case *syntax.DblQuoted:
+				if p.Dollar {
+					return nil, false
+				}
+				for _, inner := range p.Parts {
+					lit, ok := inner.(*syntax.Lit)
+					if !ok || strings.Contains(lit.Value, "\\") {
+						return nil, false
+					}
+					b.WriteString(lit.Value)
+				}
+			default:
+				return nil, false
+			}
+		}
+		args = append(args, b.String())
+	}
+	return args, true
+}
+
+func failure(cwd string, code int, err error) Result {
+	return failureTo(os.Stderr, cwd, code, err)
+}
+
+func runInteractiveTTY(_ context.Context, c *exec.Cmd) Result {
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// Keep the child in the terminal foreground group and let it handle
+	// Ctrl+C natively. Notify avoids inheriting SIG_IGN across exec.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	err := c.Run()
+	if err != nil && c.ProcessState == nil {
+		return failure(c.Dir, 127, err)
+	}
+	code := exitCodeFromErr(err)
+	return Result{ExitCode: code, NewCWD: c.Dir, Canceled: code == 130}
+}
+
+func directoryTarget(cwd, target string) string {
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(cwd, target)
+	}
+	return target
+}
+func startGroup(c *exec.Cmd) (func(), func(), error) {
+	if c.Stdin == os.Stdin {
+		prepareSession(c)
+	} else {
+		prepareProcessGroup(c)
+	}
+	if err := c.Start(); err != nil {
+		return nil, nil, err
+	}
+	return func() { terminateProcessGroup(c.Process.Pid) }, func() {}, nil
 }

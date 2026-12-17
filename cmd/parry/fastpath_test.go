@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -50,8 +51,8 @@ func TestRawShellWindowsHintSkipsTheModel(t *testing.T) {
 	if len(f.ai.diagnoses) != 0 {
 		t.Fatal("raw shell failure called the LLM")
 	}
-	if !strings.Contains(out, "ip a") {
-		t.Fatalf("no hint:\n%s", out)
+	if strings.Contains(out, "ip a") == (runtime.GOOS == "windows") {
+		t.Fatalf("unexpected platform hint:\n%s", out)
 	}
 }
 

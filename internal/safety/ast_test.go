@@ -255,6 +255,32 @@ func TestPolicyExtensionsCannotWeakenFloors(t *testing.T) {
 	}
 }
 
+func TestNativeWindowsPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		want RiskTier
+	}{
+		{"Get-ChildItem C:\\tmp", RiskReadOnly}, {"Get-ChildItem $(Remove-Item x)", RiskUnknownEscalated},
+		{"Get-Location", RiskReadOnly}, {"Get-Location; Set-Content x data", RiskUnknownEscalated},
+		{"dir .", RiskReadOnly}, {"dir & del file", RiskUnknownEscalated},
+		{"Get-Content file", RiskReadOnly}, {"Get-Content (Remove-Item x)", RiskUnknownEscalated},
+		{"curl -s https://example.invalid", RiskReadOnly}, {"curl -OutFile file https://example.invalid", RiskMutating}, {"sort /O output", RiskUnknownEscalated},
+		{"echo simple", RiskReadOnly}, {"echo # & del x", RiskUnknownEscalated},
+		{"Write-Output ok", RiskReadOnly}, {"echo %CMD%", RiskUnknownEscalated},
+		{"cd C:\\tmp", RiskMutating}, {"Remove-Item -Recurse x", RiskDestructive},
+		{"echo x > .gitignore", RiskMutating}, {"echo x > .GIT\\hooks\\post-checkout", RiskDestructive},
+		{"echo x > C:\\temp\\log", RiskMutating}, {"echo x > C:\\SECRET\\log", RiskDestructive},
+	} {
+		policy := Policy{ProtectedPaths: []string{"c:/secret"}}
+		if v := analyzeWindows(tc.cmd, false, policy); v.RiskTier != tc.want {
+			t.Errorf("%s: %+v", tc.cmd, v)
+		}
+		if v := analyzeWindows(tc.cmd, true, policy); (v.ApprovalPolicy == PolicyHardBlock) != (tc.want != RiskReadOnly) {
+			t.Errorf("ro %s: %+v", tc.cmd, v)
+		}
+	}
+}
+
 // Stage 4C review: a read-only declaration covers the whole command line,
 // so command runners and remote shells can never be declared, and
 // repository-declared tools only drop to a [y/N] prompt.

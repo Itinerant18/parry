@@ -20,6 +20,7 @@ func agentHome(t *testing.T) string {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("PARRY_PROVIDER", "unconfigured")
 	return dir
@@ -69,7 +70,7 @@ func TestCheck(t *testing.T) {
 	a := checkDecision("echo PASSWORD="+secret, dir, false, false)
 	log := filepath.Join(dir, ".parry", "audit.jsonl")
 	info, err := os.Stat(log)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal(info, err)
 	}
 	b, err := os.ReadFile(log)
@@ -85,7 +86,7 @@ func TestAgentPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(config.UserPath(), []byte("read_only: true\npolicy:\n  read_only_tools: [trustedtool]\n"), 0600); err != nil {
+	if err := config.SaveSetup(config.User{ReadOnly: true, Policy: config.Policy{ReadOnlyTools: []string{"trustedtool"}}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(".parry.yaml", []byte("policy:\n  read_only_tools: [repotool]\n"), 0600); err != nil {

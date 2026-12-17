@@ -65,7 +65,7 @@ func previewCommand(args []string, out io.Writer) int {
 		fmt.Fprintln(os.Stderr, "cannot load guarded policy for this directory")
 		return exitDenied
 	}
-	v := safety.AnalyzeWithPolicy(args[0], false, cfg.GuardedPolicy())
+	v := safety.AnalyzeNative(args[0], false, cfg.GuardedPolicy())
 	p := core.Preview(cwd, args[0])
 	if v.RiskTier == safety.RiskReadOnly {
 		p.Escalate = false

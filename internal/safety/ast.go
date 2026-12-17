@@ -3,7 +3,7 @@ package safety
 import (
 	"bytes"
 	"fmt"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -961,11 +961,11 @@ func (a *analyzer) finalize(readOnlyMode bool) SafetyVerdict {
 
 func normalizeBinary(raw string) string {
 	cleaned := strings.TrimPrefix(raw, "\\")
-	return filepath.Base(cleaned)
+	return path.Base(cleaned)
 }
 
 func trustedBinaryPath(name string) bool {
-	switch filepath.Dir(name) {
+	switch path.Dir(name) {
 	case "/bin", "/sbin", "/usr/bin", "/usr/sbin":
 		return true
 	}
@@ -1061,7 +1061,7 @@ func arithmeticIndexSafe(expr syntax.ArithmExpr) bool {
 }
 
 func isSensitivePath(target string) bool {
-	target = filepath.Clean(target)
+	target = path.Clean(target)
 	for _, prefix := range sensitivePathPrefixes {
 		if strings.Contains(target, prefix) {
 			return true
@@ -1174,9 +1174,9 @@ func hasDestructiveFlags(bin string, args []string) bool {
 }
 
 func (a *analyzer) protectedByPolicy(target string) bool {
-	target = filepath.Clean(target)
+	target = path.Clean(target)
 	for _, p := range a.policy.ProtectedPaths {
-		if p = filepath.Clean(p); p != "." && p != "" && strings.Contains(target, p) {
+		if p = path.Clean(p); p != "." && p != "" && strings.Contains(target, p) {
 			return true
 		}
 	}

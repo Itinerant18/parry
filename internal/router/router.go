@@ -1,6 +1,7 @@
 package router
 
 import (
+	"runtime"
 	"strings"
 )
 
@@ -96,11 +97,18 @@ func classify(raw string, wait bool) Decision {
 	// Resolve English collisions before flags and PATH, including on hosts
 	// that actually have a "where" or "copy" executable.
 	switch strings.ToLower(fields[0]) {
+	case "replace":
+		if runtime.GOOS == "windows" && len(fields) > 3 && strings.EqualFold(fields[2], "with") {
+			return ai
+		}
 	case "where":
 		if notProgram[strings.ToLower(fields[1])] {
 			return ai
 		}
 	case "copy", "move":
+		if runtime.GOOS == "windows" && looksLikeSentence(trimmed, fields) {
+			return ai
+		}
 		switch strings.ToLower(fields[1]) {
 		case "the", "this", "that", "these", "those", "my", "all", "every":
 			return ai
@@ -117,6 +125,22 @@ func classify(raw string, wait bool) Decision {
 		return shell
 	}
 	word := fields[i]
+	if runtime.GOOS == "windows" {
+		if isWindowsCommand(word, fields[1:]) {
+			return shell
+		}
+		word = strings.ToLower(word)
+		if strings.Contains(word, `\`) {
+			return shell
+		}
+		switch word {
+		// PowerShell aliases and CMD builtins have no executable on PATH.
+		case "mkdir", "rmdir", "chdir", "copy", "move", "ls", "cat", "rm", "mv", "cp",
+			"ni", "ri", "gi", "gc", "mi", "ac", "get-item", "get-process", "write-output", "clear-host",
+			"find", "sleep", "cmd", "python", "node", "git", "py":
+			return shell
+		}
+	}
 	if strings.HasPrefix(word, "(") || strings.HasPrefix(word, "{") || strings.HasPrefix(word, "[[") {
 		return shell
 	}

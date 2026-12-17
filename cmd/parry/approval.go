@@ -140,7 +140,7 @@ func (s *session) analyze(cmd string, readOnly bool) safety.SafetyVerdict {
 	if err := s.refreshPolicy(); err != nil {
 		return safety.SafetyVerdict{RiskTier: safety.RiskUnknownEscalated, ApprovalPolicy: safety.PolicyHardBlock, Reasons: []string{err.Error()}}
 	}
-	return safety.AnalyzeWithPolicy(cmd, readOnly, s.policy)
+	return safety.AnalyzeNative(cmd, readOnly, s.policy)
 }
 
 // discoveryOK applies the auto-run gate to Phase 1, which runs without a

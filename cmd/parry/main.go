@@ -174,6 +174,10 @@ func main() {
 		provider: *provider, model: *model, apiBase: *apiBase, timeout: *timeoutSec,
 		readOnly: *readOnly, autoRead: *autoRead, usePTY: *usePTY, set: set,
 	}, conf.User, os.Getenv)
+	if opts.usePTY && runtime.GOOS == "windows" {
+		fmt.Fprintln(os.Stderr, "parry: --pty is unavailable on Windows")
+		os.Exit(exitUsage)
+	}
 	if *guarded {
 		if len(conf.Warnings) > 0 {
 			fmt.Fprintln(os.Stderr, "parry: invalid repository policy in guarded mode")

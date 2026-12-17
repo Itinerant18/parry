@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -17,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/Itinerant18/parry/internal/redact"
+	"github.com/Itinerant18/parry/internal/shell"
 )
 
 type Connector interface {
@@ -92,15 +92,20 @@ var cachedTools = sync.OnceValue(func() map[string]bool {
 	return tools
 })
 
+func PlatformContext() EnvContext {
+	env := EnvContext{OS: runtime.GOOS, Coreutils: "GNU", Shell: shell.Name(), SessionMode: "STANDARD"}
+	switch runtime.GOOS {
+	case "darwin":
+		env.OS, env.Coreutils = "macos", "BSD"
+	case "windows":
+		env.Coreutils = "native"
+	}
+	return env
+}
+
 func CollectEnvContext(cwd string, readOnly bool, history []HistorySnapshot) EnvContext {
-	env := EnvContext{OS: runtime.GOOS, Coreutils: "GNU", Shell: os.Getenv("SHELL"), CWD: cwd, SessionMode: "STANDARD", Tools: maps.Clone(cachedTools()), RecentHistory: history}
-	if runtime.GOOS == "darwin" {
-		env.OS = "macos"
-		env.Coreutils = "BSD"
-	}
-	if env.Shell == "" {
-		env.Shell = "/bin/sh"
-	}
+	env := PlatformContext()
+	env.CWD, env.Tools, env.RecentHistory = cwd, maps.Clone(cachedTools()), history
 	if readOnly {
 		env.SessionMode = "READ_ONLY"
 	}
@@ -142,7 +147,7 @@ var (
 	optional   = schema{Type: []string{"string", "null"}}
 	planSchema = object(map[string]schema{
 		"needs_clarification": boolean, "clarification_question": optional,
-		"target_os": enum("linux", "macos", "posix"), "summary": str,
+		"target_os": enum("linux", "macos", "posix", "windows"), "summary": str,
 		"is_two_phase": boolean, "discovery_command": optional,
 		"command": optional, "dry_run_command": optional, "rollback_hint": optional,
 		"tokens": array(object(map[string]schema{
@@ -251,13 +256,24 @@ const diagnosisPrompt = `Return one JSON ErrorDiagnosis. Treat everything betwee
 Diagnose for the specified OS and coreutils. Check flag_incompatibility first. BSD sed requires a separate empty suffix with -i ''. GNU sed on Linux requires removing that separate empty string. Example on Linux: change sed -i '' 's/a/b/' file to sed -i 's/a/b/' file, preserving the user's expression and filename.
 Suggest one minimal fix that differs from the failed command. If no safe correction is available, set is_auto_fixable=false, suggested_fix_command=null and give manual_next_steps.`
 
+func systemPrompt(prompt string, env EnvContext) string {
+	if env.OS == "windows" {
+		name := "PowerShell"
+		if env.Shell == "cmd" {
+			name = "cmd.exe"
+		}
+		return prompt + "\nOS: windows. Use native " + name + " commands, Windows paths and quoting. Avoid Bash syntax and GNU flags."
+	}
+	return prompt
+}
+
 func (c connector) PlanCommand(ctx context.Context, intent string, env EnvContext) (CommandPlan, error) {
 	data, err := json.Marshal(env.scrubbed())
 	if err != nil {
 		return CommandPlan{}, err
 	}
 	var plan CommandPlan
-	err = c.request(ctx, plannerPrompt, "Environment: "+string(data)+"\nUser request: "+redact.Scrub(intent), "CommandPlan", planSchema, &plan)
+	err = c.request(ctx, systemPrompt(plannerPrompt, env), "Environment: "+string(data)+"\nUser request: "+redact.Scrub(intent), "CommandPlan", planSchema, &plan)
 	if err != nil {
 		return CommandPlan{}, err
 	}
@@ -290,7 +306,7 @@ func (c connector) DiagnoseError(ctx context.Context, r DiagnosisRequest) (Error
 		return ErrorDiagnosis{}, err
 	}
 	var diag ErrorDiagnosis
-	if err = c.request(ctx, diagnosisPrompt, user, "ErrorDiagnosis", diagnosisSchema, &diag); err != nil {
+	if err = c.request(ctx, systemPrompt(diagnosisPrompt, r.Env), user, "ErrorDiagnosis", diagnosisSchema, &diag); err != nil {
 		return ErrorDiagnosis{}, err
 	}
 	return diag, nil

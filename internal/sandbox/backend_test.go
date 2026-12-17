@@ -28,6 +28,9 @@ func TestAgentIsolation(t *testing.T) {
 }
 
 func TestWrapCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix sandbox commands")
+	}
 	const command = "printf '%s' 'two words; $literal'"
 	for _, tc := range []struct {
 		name    string
@@ -54,6 +57,9 @@ func TestWrapCommand(t *testing.T) {
 }
 
 func TestProbeFailureDisablesAutoRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix sandbox commands")
+	}
 	dir := t.TempDir()
 	// Presence on PATH is insufficient: the process must actually succeed.
 	path := filepath.Join(dir, "bwrap")
@@ -81,6 +87,9 @@ func TestProbeFailureDisablesAutoRead(t *testing.T) {
 }
 
 func TestCanceledProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix sandbox commands")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, b := range []Backend{BubblewrapBackend{Path: "/bin/true"}, SandboxExecBackend{}} {
@@ -138,4 +147,13 @@ func TestKernelReadOnly(t *testing.T) {
 		t.Fatalf("write escaped: %v", err)
 	}
 	t.Logf("%s denied Python write: %s", s.Backend.Name(), strings.TrimSpace(string(output)))
+}
+func TestWindowsFallback(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows only")
+	}
+	sel := Startup(context.Background(), true)
+	if _, ok := sel.Backend.(NoopFallbackBackend); !ok || sel.AutoRead || sel.Available || sel.ProbeErr == nil {
+		t.Fatalf("unsafe fallback %+v", sel)
+	}
 }

@@ -24,7 +24,7 @@ func readCredentials(dir string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPrivate(info, true); err != nil {
+	if err := checkPrivateDir(dir, info); err != nil {
 		return nil, err
 	}
 	data, err := readFile(path, true)
@@ -80,7 +80,7 @@ func SaveSetup(u User, key string) error {
 		return err
 	}
 	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() || !owned(info) || info.Mode().Perm()&0o022 != 0 {
+		if unsafeConfig(path, info) {
 			return errors.New("refusing to replace an unsafe config file")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -118,7 +118,7 @@ func replacePrivate(path string, data []byte) error {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	if err = f.Chmod(0o600); err == nil {
+	if err = privateTemp(f); err == nil {
 		_, err = f.Write(data)
 	}
 	if err = errors.Join(err, f.Close()); err != nil {

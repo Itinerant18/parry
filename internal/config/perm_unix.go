@@ -71,6 +71,11 @@ func checkPrivate(info os.FileInfo, dir bool) error {
 	}
 	return nil
 }
+func checkPrivateDir(_ string, info os.FileInfo) error { return checkPrivate(info, true) }
+func unsafeConfig(_ string, info os.FileInfo) bool {
+	return !info.Mode().IsRegular() || !owned(info) || info.Mode().Perm()&0o022 != 0
+}
+func privateTemp(f *os.File) error { return f.Chmod(0o600) }
 
 // Tighten a previously created user config directory via its descriptor.
 // Never chmod a symlink target or a directory controlled by another user.

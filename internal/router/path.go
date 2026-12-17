@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -56,7 +57,15 @@ func (p *pathIndex) build() {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if !e.IsDir() {
-				names[e.Name()] = struct{}{}
+				name := e.Name()
+				if runtime.GOOS == "windows" {
+					name = strings.ToLower(name)
+					switch ext := filepath.Ext(name); ext {
+					case ".exe", ".cmd", ".bat", ".com":
+						names[strings.TrimSuffix(name, ext)] = struct{}{}
+					}
+				}
+				names[name] = struct{}{}
 			}
 		}
 	}
@@ -73,6 +82,9 @@ func (p *pathIndex) build() {
 // onPath reports whether name is a command on $PATH. Without wait it never
 // blocks: an unready index answers false.
 func onPath(name string, wait bool) bool {
+	if runtime.GOOS == "windows" {
+		name = strings.ToLower(name)
+	}
 	p := current()
 	select {
 	case <-p.done:
@@ -90,6 +102,9 @@ func onPath(name string, wait bool) bool {
 // Executables returns $PATH commands and shell words starting with prefix,
 // sorted. It waits for the index (one scan per session).
 func Executables(prefix string) []string {
+	if runtime.GOOS == "windows" {
+		prefix = strings.ToLower(prefix)
+	}
 	p := current()
 	<-p.done
 	i := sort.SearchStrings(p.list, prefix)

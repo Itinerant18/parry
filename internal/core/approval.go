@@ -128,7 +128,7 @@ func (g Gate) Consume(a *Approval, command string, now time.Time) (safety.Safety
 	if command != a.cmd || g.CWD != a.cwd || g.ReadOnly != a.mode || g.Guarded != a.guarded {
 		return v, ErrApprovalBinding
 	}
-	v = safety.AnalyzeWithPolicy(command, g.ReadOnly || a.sandboxed, g.Policy)
+	v = safety.AnalyzeNative(command, g.ReadOnly || a.sandboxed, g.Policy)
 	if v.BlockedInReadOnlyMode || v.RiskTier != a.tier || v.ApprovalPolicy != a.policy || v.ApprovalPolicy == safety.PolicyHardBlock || (a.sandboxed && v.RiskTier != safety.RiskReadOnly) {
 		return v, ErrVerdictChanged
 	}
