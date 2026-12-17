@@ -426,3 +426,34 @@ func TestSandboxedDiscoveryAndSelection(t *testing.T) {
 		t.Fatal(final)
 	}
 }
+
+func TestDirectoryHistoryPerConnection(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("OLDPWD", "")
+	s, dir := fixture(t)
+	child := filepath.Join(s.cwd, "child")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := start(t, s, dir)
+	a, b := dial(t, path), dial(t, path)
+	a.mode("rw")
+	b.mode("rw")
+	for _, tc := range []struct {
+		client        *peer
+		cmd, cwd, out string
+		code          int
+	}{
+		{a, "pushd child", child, "~/child ~\n", 0},
+		{b, "dirs", s.cwd, "~\n", 0},
+		{b, "popd", s.cwd, "", 1},
+		{b, "cd -", s.cwd, "", 1},
+		{a, "popd", s.cwd, "~\n", 0},
+		{a, "cd -", child, child + "\n", 0},
+	} {
+		r := tc.client.call("exec.run", approval(tc.client.review(tc.cmd)), 0)
+		if r["exit_code"] != float64(tc.code) || r["cwd"] != tc.cwd || tc.client.streams["exec.stdout"] != tc.out {
+			t.Fatalf("%s: %+v, streams %+v", tc.cmd, r, tc.client.streams)
+		}
+	}
+}

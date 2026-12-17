@@ -93,6 +93,19 @@ func classify(raw string, wait bool) Decision {
 	if len(fields) == 1 {
 		return shell
 	}
+	// Resolve English collisions before flags and PATH, including on hosts
+	// that actually have a "where" or "copy" executable.
+	switch strings.ToLower(fields[0]) {
+	case "where":
+		if notProgram[strings.ToLower(fields[1])] {
+			return ai
+		}
+	case "copy", "move":
+		switch strings.ToLower(fields[1]) {
+		case "the", "this", "that", "these", "those", "my", "all", "every":
+			return ai
+		}
+	}
 
 	// Skip leading VAR=val assignments (CGO_ENABLED=0 go build).
 	i := 0
@@ -111,7 +124,7 @@ func classify(raw string, wait bool) Decision {
 	if j := strings.IndexAny(word, "|&;<>()"); j > 0 {
 		word = word[:j]
 	}
-	if isPathLike(word) || shellWords[word] || isWindowsCommand(word, fields[i+1:]) {
+	if isPathLike(word) || shellWords[word] || fileTools[word] || isWindowsCommand(word, fields[i+1:]) {
 		return shell
 	}
 	// Pipes, lists, substitutions, variables and flags are shell syntax.
@@ -129,6 +142,19 @@ func classify(raw string, wait bool) Decision {
 	return ai
 }
 
+// Optional inspection utilities and platform-specific file tools should
+// still fail locally when missing from the host's PATH.
+var fileTools = map[string]bool{
+	"bat": true, "batcat": true, "eza": true, "exa": true, "lsd": true, "dust": true,
+	"duf": true, "ncdu": true, "tac": true, "nl": true, "rev": true, "strings": true,
+	"hexdump": true, "xxd": true, "od": true, "zcat": true, "gzcat": true, "bzcat": true,
+	"xzcat": true, "zless": true, "zgrep": true, "plocate": true, "comm": true,
+	"md5sum": true, "sha1sum": true, "sha256sum": true, "shasum": true, "b2sum": true,
+	"cksum": true, "getfacl": true, "setfacl": true, "lsattr": true, "bzip2": true,
+	"bunzip2": true, "xz": true, "unxz": true, "zstd": true, "unzstd": true, "7z": true,
+	"csplit": true, "mktemp": true, "xdg-open": true, "explorer.exe": true, "rsync": true,
+}
+
 // windowsWords are CMD and PowerShell names that are not English. They go to
 // the shell, fail with 127 and get a local POSIX hint, never a model call.
 // "copy", "move", "start" and "type" read as English and are left out.
@@ -138,6 +164,19 @@ var windowsWords = map[string]bool{
 	"ren": true, "del": true, "erase": true, "gci": true, "gps": true, "sls": true, "iwr": true,
 	"irm": true, "tnc": true, "pwsh": true, "powershell": true, "powershell.exe": true,
 	"cmd.exe": true, "ver": true,
+	"mklink": true, "attrib": true, "icacls": true, "takeown": true, "fc": true,
+	"comp": true, "compact": true, "expand": true, "makecab": true, "certutil": true,
+	"fsutil": true, "chkdsk": true, "rni": true, "cpi": true, "clc": true, "fhx": true,
+	// Known file cmdlets are case-insensitive even with a lowercase noun.
+	"get-location": true, "set-location": true, "push-location": true, "pop-location": true,
+	"get-childitem": true, "new-item": true, "copy-item": true, "move-item": true,
+	"rename-item": true, "remove-item": true, "clear-content": true, "get-content": true,
+	"set-content": true, "add-content": true, "out-file": true, "tee-object": true,
+	"select-string": true, "compare-object": true, "measure-object": true, "sort-object": true,
+	"get-unique": true, "get-acl": true, "set-acl": true, "compress-archive": true,
+	"expand-archive": true, "get-filehash": true, "get-psdrive": true, "get-volume": true,
+	"resolve-path": true, "split-path": true, "join-path": true, "test-path": true,
+	"invoke-item": true, "format-hex": true,
 }
 
 // psVerbs are approved PowerShell verbs seen in muscle-memory cmdlets.
@@ -153,12 +192,12 @@ var notProgram = map[string]bool{"is": true, "are": true, "am": true, "was": tru
 
 func isWindowsCommand(word string, args []string) bool {
 	lower := strings.ToLower(word)
-	if windowsWords[lower] {
+	if windowsWords[lower] || windowsWords[strings.TrimSuffix(lower, ".exe")] {
 		return true
 	}
-	// "where python" looks up a program; longer lines are questions.
-	if lower == "where" {
-		return len(args) == 1 && !notProgram[strings.ToLower(args[0])]
+	// where supports switches (/r, /q) and multiple patterns.
+	if lower == "where" || lower == "where.exe" {
+		return len(args) > 0 && !notProgram[strings.ToLower(args[0])]
 	}
 	// Verb-Noun cmdlets: Get-ChildItem, Select-String. The capitalized noun
 	// keeps hyphenated English ("set-up the db") on the AI route.

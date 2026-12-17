@@ -127,3 +127,115 @@ func TestImpactLimitAndGlobOptions(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestFileToolPreviews(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "archive.tgz"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("original"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "out"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cmd, action, targets string
+	}{
+		{"ln a.txt hard", "create link", "hard"},
+		{"ln -s ../missing 'link name'", "create link", "link name"},
+		{"ln -sf a.txt out/", "create link", "out/a.txt"},
+		{"chgrp staff a.txt b.txt", "change group", "a.txt,b.txt"},
+		{"truncate -s 0 a.txt", "truncate", "a.txt"},
+		{"truncate --size=+1K *.txt", "truncate", "a.txt,b.txt"},
+		{"truncate -s0 -- -file", "truncate", "-file"},
+		{"shred -uvz -n 2 a.txt", "shred", "a.txt"},
+		{"tee a.txt b.txt", "overwrite or create", "a.txt,b.txt"},
+		{"printf hello | tee -a a.txt b.txt", "append or create", "a.txt,b.txt"},
+		{"tee -a log < a.txt > copy", "append or create", "log,copy"},
+		{"install -m 0644 -o user -g staff a.txt out", "write destination", "out/a.txt"},
+		{"sed -i 's/x/y/g' a.txt", "edit in place", "a.txt"},
+		{"sed -i '' -e 's#x#y#' *.txt", "edit in place", "a.txt,b.txt"},
+		{"sed -i.bak 's/x/y/' a.txt", "edit in place", "a.txt,a.txt.bak"},
+		{"sed --in-place=.save 's/x/y/' a.txt", "edit in place", "a.txt,a.txt.save"},
+		{"tar -czf out/files.tgz *.txt", "create archive", "out/files.tgz"},
+		{"tar cf files.tar -C out .", "create archive", "files.tar"},
+		{"tar --create --file=files.tar a.txt", "create archive", "files.tar"},
+		{"gzip a.txt", "write destination", "a.txt.gz,a.txt"},
+		{"gzip -k a.txt", "write destination", "a.txt.gz"},
+		{"gunzip archive.tgz", "write destination", "archive.tar,archive.tgz"},
+		{"gzip -dk a.txt.gz", "write destination", "a.txt"},
+		{"gzip -c a.txt > packed.gz", "overwrite or create", "packed.gz"},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			p := Preview(dir, tc.cmd)
+			want := strings.Split(tc.targets, ",")
+			if p.Status != "bounded" || p.Count == nil || *p.Count != len(want) || len(p.Items) != len(want) || p.Items[0].Action != tc.action {
+				t.Fatal(p)
+			}
+			for i, item := range p.Items {
+				if item.Target != want[i] {
+					t.Fatalf("want %v, got %+v", want, p)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct{ cmd, target string }{
+		{"rsync -av --delete src/ out/", "out/"},
+		{"rsync -a src/ host:/backup", "host:/backup"},
+		{"tar -xzf archive.tgz -C out", "out"},
+		{"tar --extract --file archive.tgz --directory=out", "out"},
+		{"tar xf archive.tar", "."},
+		{"unzip -o archive.zip -d out", "out"},
+		{"unzip archive.zip", "."},
+		{"install -d out/new", "out/new"},
+		{"chgrp -R staff out", "out"},
+	} {
+		p := Preview(dir, tc.cmd)
+		if p.Count != nil || p.Status != "unknown" || !p.Escalate || len(p.Items) != 1 || p.Items[0].Target != tc.target || p.Reason == "" {
+			t.Errorf("%s: %+v", tc.cmd, p)
+		}
+	}
+	for _, cmd := range []string{
+		"ln -s $src link", "truncate -s 0 $path", "shred --bad f", "exec tee a.txt",
+		"touch hidden | tee a.txt", "echo hi > hidden | tee a.txt", "echo $(id) | tee x",
+		"install --strip-program=foo src dest", "sed -i -f script a.txt", "sed -i 's/x/y/w other' a.txt",
+		"rsync --log-file=other src dst", "tar -czf $archive a.txt", "tar -xf a -C out -C sub",
+		"tar --remove-files -cf out.tar a.txt", "unzip a.zip -d $dir", "gzip -S custom a.txt",
+	} {
+		if p := Preview(dir, cmd); p.Status == "bounded" || p.Count != nil {
+			t.Errorf("overconfident %s: %+v", cmd, p)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "a.txt")); err != nil || string(data) != "original" {
+		t.Fatal("preview changed input")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 4 {
+		t.Fatal("preview created files", entries, err)
+	}
+}
+
+func TestDerivedFileTargetsBoundToReview(t *testing.T) {
+	for _, tc := range []struct{ cmd, target string }{
+		{"ln -s src dst", "dst/src"}, {"install -m 0755 src dst", "dst/src"},
+		{"sed -i.bak 's/x/y/' src", "src.bak"}, {"gzip src", "src.gz"},
+		{"tar -cf files.tar src", "files.tar"}, {"echo data | tee log", "log"},
+	} {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "dst"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "src"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		s := snapshotLaunch(dir, tc.cmd, true, true)
+		if !s.matches(dir) {
+			t.Fatal(tc.cmd, "initial snapshot invalid")
+		}
+		if err := os.WriteFile(filepath.Join(dir, tc.target), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s.matches(dir) {
+			t.Errorf("%s accepted changed %s", tc.cmd, tc.target)
+		}
+	}
+}

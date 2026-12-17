@@ -34,6 +34,7 @@ var version = "dev"
 
 type session struct {
 	cwd                string
+	directories        exec.DirectoryState
 	readOnly, planOnly bool
 	guarded            bool
 	loadPolicy         func(string) (config.Loaded, error)
@@ -223,7 +224,7 @@ func main() {
 	}
 	// Keep the final runner check on the same policy as the launch gate.
 	s.run = func(ctx context.Context, command, dir string, ro bool, timeout time.Duration) exec.Result {
-		return exec.RunWithPolicy(ctx, command, dir, ro, timeout, os.Stdout, os.Stderr, s.policy)
+		return s.directories.RunWithPolicy(ctx, command, dir, ro, timeout, os.Stdout, os.Stderr, s.policy)
 	}
 	s.capture = func(ctx context.Context, command, dir string, ro bool, timeout time.Duration) exec.Result {
 		return exec.RunWithPolicy(ctx, command, dir, ro, timeout, io.Discard, io.Discard, s.policy)

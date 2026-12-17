@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Itinerant18/parry/internal/safety"
 )
 
 func TestCDPersistence(t *testing.T) {
@@ -374,5 +376,89 @@ func TestWantsTTYOneShotClients(t *testing.T) {
 		if WantsTTY(s) {
 			t.Errorf("unexpected TTY: %q", s)
 		}
+	}
+}
+
+func TestDirectorySession(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("OLDPWD", "")
+	t.Setenv("SHELL", "/bin/sh") // no native pushd or dirs
+	sub := filepath.Join(root, "two words")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var d DirectoryState
+	cwd := root
+	for _, tc := range []struct {
+		cmd      string
+		ro       bool
+		code     int
+		dir, out string
+	}{
+		{"cd -", false, 1, root, ""},
+		{"popd", false, 1, root, ""},
+		{"pushd 'two words'", false, 0, sub, "~/two words ~\n"},
+		{"pushd missing", false, 1, sub, ""},
+		{"dirs -lp", true, 0, sub, sub + "\n" + root + "\n"},
+		{"pushd ..", true, 126, sub, ""},
+		{"dirs > blocked", true, 126, sub, ""},
+		{"cd -", false, 0, root, root + "\n"},
+		{"cd missing", false, 1, root, ""},
+		{"cd -", false, 0, sub, sub + "\n"},
+		{"echo \"$OLDPWD\"", false, 0, sub, root + "\n"},
+		{"pushd ..", false, 0, root, "~ ~/two words ~\n"},
+		{"pushd", false, 0, sub, "~/two words ~ ~\n"},
+		{"popd", false, 0, root, "~ ~\n"},
+		{"popd", false, 0, root, "~\n"},
+		{"popd", false, 1, root, ""},
+		{"cd two\\ words && false", false, 1, sub, ""},
+		{"cd -", false, 0, root, root + "\n"},
+		{"pushd two\\ words", false, 0, sub, "~/two words ~\n"},
+		{"dirs -c", false, 0, sub, ""},
+		{"dirs", true, 0, sub, "~/two words\n"},
+	} {
+		var out, stderr bytes.Buffer
+		got := d.RunWithPolicy(context.Background(), tc.cmd, cwd, tc.ro, time.Second, &out, &stderr, safety.Policy{})
+		if got.ExitCode != tc.code || got.NewCWD != tc.dir || got.Stdout != tc.out || out.String() != tc.out {
+			t.Fatalf("%s: %+v stream %q stderr %q", tc.cmd, got, out.String(), stderr.String())
+		}
+		cwd = got.NewCWD
+	}
+	if os.Getenv("OLDPWD") != "" {
+		t.Fatal("process environment changed")
+	}
+}
+
+func TestFailedPopRetainsStack(t *testing.T) {
+	root := t.TempDir()
+	old := filepath.Join(root, "old")
+	if err := os.Mkdir(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(d *DirectoryState, cmd, cwd string) Result {
+		return d.RunWithPolicy(context.Background(), cmd, cwd, false, time.Second, io.Discard, io.Discard, safety.Policy{})
+	}
+	var a, b DirectoryState
+	if r := run(&a, "pushd ..", old); r.NewCWD != root || r.ExitCode != 0 {
+		t.Fatal(r)
+	}
+	if r := run(&b, "popd", root); r.ExitCode != 1 {
+		t.Fatal("shared session", r)
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(&a, "popd", root); r.ExitCode != 1 || r.NewCWD != root {
+		t.Fatal(r)
+	}
+	if err := os.Mkdir(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(&a, "popd", root); r.NewCWD != old || r.ExitCode != 0 {
+		t.Fatal(r)
 	}
 }

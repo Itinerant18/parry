@@ -16,6 +16,7 @@ import (
 
 	"github.com/Itinerant18/parry/internal/safety"
 	"github.com/Itinerant18/parry/internal/sandbox"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Result captures execution status, updated working directory, and bounded streams.
@@ -56,7 +57,12 @@ func RunTo(ctx context.Context, command, cwd string, readOnly bool, timeout time
 // RunWithPolicy repeats the final hard-block check with the same trusted
 // policy that was used for launch authorization. Never take policy from RPC.
 func RunWithPolicy(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer, rules safety.Policy) Result {
-	return runWithPolicy(ctx, command, cwd, readOnly, timeout, stdout, stderr, rules, false)
+	return new(DirectoryState).RunWithPolicy(ctx, command, cwd, readOnly, timeout, stdout, stderr, rules)
+}
+
+// RunWithPolicy shares directory history between successive approved commands.
+func (d *DirectoryState) RunWithPolicy(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer, rules safety.Policy) Result {
+	return d.runWithPolicy(ctx, command, cwd, readOnly, timeout, stdout, stderr, rules, false)
 }
 
 // CaptureAgent always selects the probed kernel backend, including for help
@@ -65,10 +71,10 @@ func CaptureAgent(ctx context.Context, command, cwd string, timeout time.Duratio
 	if !sessionSandbox().Available {
 		return Result{ExitCode: 126, NewCWD: cwd, Stderr: "kernel sandbox unavailable"}
 	}
-	return runWithPolicy(ctx, command, cwd, true, timeout, io.Discard, io.Discard, safety.Policy{}, true)
+	return new(DirectoryState).runWithPolicy(ctx, command, cwd, true, timeout, io.Discard, io.Discard, safety.Policy{}, true)
 }
 
-func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer, rules safety.Policy, agent bool) Result {
+func (d *DirectoryState) runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, timeout time.Duration, stdout, stderr io.Writer, rules safety.Policy, agent bool) Result {
 	if strings.TrimSpace(command) == "" {
 		return Result{NewCWD: cwd}
 	}
@@ -81,11 +87,13 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 	if verdict.ApprovalPolicy == safety.PolicyHardBlock {
 		return failureTo(stderr, cwd, 126, errors.New("blocked by safety policy"))
 	}
-	if dir, handled, err := tryBuiltinCD(command, cwd); handled {
-		if err != nil {
-			return failureTo(stderr, cwd, 1, err)
+	changesDir := slices.ContainsFunc(verdict.ParsedBinaries, func(bin string) bool {
+		return bin == "cd" || bin == "pushd" || bin == "popd"
+	})
+	if !agent && (changesDir || slices.Contains(verdict.ParsedBinaries, "dirs")) {
+		if args, ok := directoryArgs(command); ok {
+			return d.builtin(args, cwd, stdout, stderr)
 		}
-		return Result{NewCWD: dir}
 	}
 
 	var backend sandbox.Backend = sandbox.NoopFallbackBackend{}
@@ -108,7 +116,7 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 		if stdout != os.Stdout {
 			return failureTo(stderr, cwd, 126, errors.New("interactive command needs a terminal"))
 		}
-		return runInteractiveTTY(backend.WrapCommand(shell, command, cwd, policy))
+		return runInteractiveTTY(d.child(backend.WrapCommand(shell, command, cwd, policy)))
 	}
 
 	if timeout > 0 {
@@ -118,9 +126,6 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 	}
 
 	var dirFile *os.File
-	changesDir := slices.ContainsFunc(verdict.ParsedBinaries, func(bin string) bool {
-		return bin == "cd" || bin == "pushd" || bin == "popd"
-	})
 	if !readOnly && changesDir {
 		var err error
 		dirFile, err = cwdCapture()
@@ -131,7 +136,7 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 		// or user input and preserves the status of the original command.
 		command = "trap 'command pwd -P >&3' EXIT\n" + command
 	}
-	c := backend.WrapCommand(shell, command, cwd, policy)
+	c := d.child(backend.WrapCommand(shell, command, cwd, policy))
 	if agent {
 		c.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	}
@@ -149,6 +154,9 @@ func runWithPolicy(ctx context.Context, command, cwd string, readOnly bool, time
 	if dirFile != nil {
 		if !res.Canceled && !res.TimedOut {
 			res.NewCWD = capturedDir(dirFile, cwd)
+			if res.NewCWD != cwd {
+				d.prevCWD = cwd
+			}
 		}
 		if err := dirFile.Close(); err != nil {
 			fmt.Fprintln(os.Stderr, "parry: closing cwd capture:", err)
@@ -173,53 +181,197 @@ func interrupted(cwd string, err error) Result {
 	return Result{NewCWD: cwd, Canceled: true, ExitCode: 130}
 }
 
-// Only handle unambiguous literal paths here. Quoting, expansions, options
-// and compound statements are left to the shell with cwd capture.
-func tryBuiltinCD(cmd, cwd string) (string, bool, error) {
-	if strings.ContainsAny(cmd, ";&|<>\x60$\\\"'\n*?[]{}()#") {
-		return cwd, false, nil
+// DirectoryState belongs to one serial non-PTY session. The caller keeps
+// the current directory in Result.NewCWD. No process-wide chdir or setenv.
+type DirectoryState struct {
+	prevCWD string
+	stack   []string // saved directories, most recent last
+}
+
+func (d *DirectoryState) child(c *exec.Cmd) *exec.Cmd {
+	if d.prevCWD != "" {
+		c.Env = append(c.Environ(), "OLDPWD="+d.prevCWD)
 	}
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 || fields[0] != "cd" {
-		return cwd, false, nil
+	return c
+}
+
+// Only intercept a standalone builtin with literal arguments. In particular
+// never discard a redirect, assignment, substitution or second statement.
+func directoryArgs(command string) ([]string, bool) {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil || len(f.Stmts) != 1 {
+		return nil, false
 	}
-	if len(fields) > 2 && !strings.HasPrefix(fields[1], "-") {
-		return cwd, true, errors.New("cd: too many arguments")
+	st := f.Stmts[0]
+	call, ok := st.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || len(call.Assigns) != 0 || len(st.Redirs) != 0 || st.Background || st.Negated || st.Coprocess {
+		return nil, false
 	}
-	if len(fields) > 2 {
-		return cwd, false, nil
+	args := []string{call.Args[0].Lit()}
+	switch args[0] {
+	case "cd", "pushd", "popd", "dirs":
+	default:
+		return nil, false
 	}
-	target := "~"
-	if len(fields) == 2 {
-		target = fields[1]
+	if args[0] == "cd" && len(call.Args) > 1 && strings.HasPrefix(call.Args[1].Lit(), "-") && call.Args[1].Lit() != "-" && call.Args[1].Lit() != "--" {
+		return nil, false
 	}
-	if strings.HasPrefix(target, "-") {
-		return cwd, false, nil
-	}
-	if target == "~" || strings.HasPrefix(target, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return cwd, true, err
+	for _, w := range call.Args[1:] {
+		var b strings.Builder
+		for _, part := range w.Parts {
+			switch p := part.(type) {
+			case *syntax.Lit:
+				val := strings.ReplaceAll(p.Value, "\\ ", " ")
+				if strings.ContainsAny(val, "\\*?[]{}") {
+					return nil, false
+				}
+				if b.Len() == 0 && strings.HasPrefix(val, "~") {
+					if val != "~" && !strings.HasPrefix(val, "~/") {
+						return nil, false
+					}
+					if os.Getenv("HOME") == "" {
+						return nil, false
+					}
+					val = os.Getenv("HOME") + val[1:]
+				}
+				b.WriteString(val)
+			case *syntax.SglQuoted:
+				if p.Dollar {
+					return nil, false
+				}
+				b.WriteString(p.Value)
+			case *syntax.DblQuoted:
+				if p.Dollar {
+					return nil, false
+				}
+				for _, inner := range p.Parts {
+					lit, ok := inner.(*syntax.Lit)
+					if !ok || strings.Contains(lit.Value, "\\") {
+						return nil, false
+					}
+					b.WriteString(lit.Value)
+				}
+			default:
+				return nil, false
+			}
 		}
-		target = filepath.Join(home, strings.TrimPrefix(target, "~"))
-	} else if strings.HasPrefix(target, "~") {
-		return cwd, false, nil
+		args = append(args, b.String())
+	}
+	return args, true
+}
+
+func (d *DirectoryState) builtin(args []string, cwd string, stdout, stderr io.Writer) Result {
+	bin, args := args[0], args[1:]
+	fail := func(msg string) Result {
+		return failureTo(stderr, cwd, 1, errors.New(bin+": "+msg))
+	}
+	out := &boundedBuffer{max: maxCaptureBytes}
+	w := io.MultiWriter(stdout, out)
+	home := os.Getenv("HOME")
+	if bin == "dirs" {
+		var flags string
+		for _, arg := range args {
+			if !strings.HasPrefix(arg, "-") || len(arg) < 2 || strings.Trim(arg[1:], "clpv") != "" {
+				return fail("expected -c, -l, -p or -v")
+			}
+			flags += arg[1:]
+		}
+		if strings.Contains(flags, "c") {
+			d.stack = nil
+		} else {
+			d.printDirs(w, cwd, flags)
+		}
+		return Result{NewCWD: cwd, Stdout: out.String()}
+	}
+	endOptions := len(args) > 0 && args[0] == "--"
+	if endOptions {
+		args = args[1:]
+	}
+	if len(args) > 1 || (bin == "popd" && len(args) > 0) {
+		return fail("too many arguments")
+	}
+	target, printPath := home, false
+	switch {
+	case len(args) == 0 && bin != "cd":
+		if len(d.stack) == 0 {
+			return fail("directory stack empty")
+		}
+		target = d.stack[len(d.stack)-1]
+	case len(args) == 0:
+		if home == "" {
+			return fail("HOME not set")
+		}
+	case bin == "cd" && args[0] == "-":
+		target, printPath = d.prevCWD, true
+		if target == "" {
+			target = os.Getenv("OLDPWD")
+		}
+		if target == "" {
+			return fail("OLDPWD not set")
+		}
+	default:
+		target = args[0]
+		if !endOptions && strings.HasPrefix(target, "-") {
+			return fail("unsupported option: " + target)
+		}
+	}
+	if target == "" {
+		return fail("empty directory name")
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(cwd, target)
 	}
 	dir, err := filepath.Abs(target)
 	if err != nil {
-		return cwd, true, err
+		return fail(err.Error())
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
-		return cwd, true, fmt.Errorf("cd: %w", err)
+		return fail(err.Error())
 	}
 	if !info.IsDir() {
-		return cwd, true, fmt.Errorf("cd: not a directory: %s", target)
+		return fail("not a directory: " + dir)
 	}
-	return dir, true, nil
+	// Commit both changes only after validating the destination, including
+	// on popd when the saved directory may have disappeared.
+	d.prevCWD = cwd
+	switch bin {
+	case "pushd":
+		if len(args) == 0 {
+			d.stack[len(d.stack)-1] = cwd
+		} else {
+			d.stack = append(d.stack, cwd)
+		}
+	case "popd":
+		d.stack = d.stack[:len(d.stack)-1]
+	}
+	if bin != "cd" {
+		d.printDirs(w, dir, "")
+	} else if printPath {
+		_, _ = fmt.Fprintln(w, dir)
+	}
+	return Result{NewCWD: dir, Stdout: out.String()}
+}
+
+func (d *DirectoryState) printDirs(w io.Writer, cwd, flags string) {
+	home := os.Getenv("HOME")
+	for i := 0; i <= len(d.stack); i++ {
+		dir := cwd
+		if i > 0 {
+			dir = d.stack[len(d.stack)-i]
+		}
+		if !strings.Contains(flags, "l") && home != "" && (dir == home || strings.HasPrefix(dir, home+"/")) {
+			dir = "~" + dir[len(home):]
+		}
+		if strings.Contains(flags, "v") {
+			_, _ = fmt.Fprintf(w, "%2d  ", i)
+		}
+		sep := " "
+		if i == len(d.stack) || strings.ContainsAny(flags, "pv") {
+			sep = "\n"
+		}
+		_, _ = io.WriteString(w, dir+sep)
+	}
 }
 
 // Unlink immediately so cleanup does not depend on the shell's exit path.
@@ -254,7 +406,7 @@ func capturedDir(f *os.File, fallback string) string {
 var interactiveBinaries = map[string]bool{
 	"vim": true, "nvim": true, "vi": true, "nano": true, "less": true,
 	"more": true, "man": true, "htop": true, "top": true, "ssh": true,
-	"tmux": true, "screen": true,
+	"tmux": true, "screen": true, "zless": true,
 }
 
 // ttyPrograms want the whole terminal whenever a person is at it: full-screen
@@ -262,7 +414,7 @@ var interactiveBinaries = map[string]bool{
 var ttyPrograms = map[string]bool{
 	"emacs": true, "micro": true, "hx": true, "helix": true, "btop": true, "sftp": true,
 	"zellij": true, "fzf": true, "lazygit": true, "lazydocker": true, "k9s": true, "tig": true,
-	"ranger": true, "yazi": true, "mc": true, "vifm": true, "info": true, "gdb": true, "lldb": true,
+	"ranger": true, "yazi": true, "mc": true, "vifm": true, "info": true, "gdb": true, "lldb": true, "ncdu": true,
 }
 
 // clients are database and AI CLIs: sessions unless given a one-shot query.

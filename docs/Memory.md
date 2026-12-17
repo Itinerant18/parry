@@ -191,6 +191,27 @@ The desktop readiness run used WSL2 Ubuntu 24.04 and Go 1.26.12. Uncached race t
 
 The [Windows Terminal fragment](../contrib/windows-terminal/parry.json) was added after the tag. Its [installer](../contrib/windows-terminal/install.ps1) uses the first WSL executable on PATH, since Windows can expose both System32 and an app alias. With no CLI on Ubuntu's login PATH, installation stopped before copying. With the released CLI installed, the fragment matched the source byte for byte and the settings file hash stayed unchanged. The [Microsoft fragment format](https://learn.microsoft.com/en-us/windows/terminal/json-fragment-extensions) uses a separate profile and scheme. [Current Windows Terminal versions support `~` for WSL home](https://learn.microsoft.com/en-us/windows/terminal/troubleshooting).
 
+### File and folder commands, December 17, 2026
+
+- Each non-PTY CLI session and daemon connection owns its previous directory and directory stack. Standalone literal `cd -`, `pushd`, `popd` and `dirs` share that state. Child processes receive `OLDPWD`. Compound commands still use the shell and the existing final-directory capture. Stack changes inside a compound command stay in that child shell.
+- The [guard corpus](../eval/guard.tsv) denies `cd /tmp` in read-only mode. Keep `cd`, `pushd` and `popd` at `MUTATING` and allow `dirs` for inspection. The existing red-team cases and corpus labels are unchanged.
+- The file tool rules include checksum utilities, pagers, compression and ACL tools. `rsync --delete` and its deletion variants carry `destructive_flag`. `setfacl` is destructive. Explicit output files, cache writes and custom pagers raise the risk. Use `ncdu -rr` for inspection with deletion and shell access disabled.
+- Previews cover links, groups, truncation, shredding, tee output, installs, in-place substitutions, rsync, tar, unzip and gzip or gunzip. The review binds derived filenames, including backups. Archive extraction and sync show a destination with an unknown count and elevated review. No archive, directory tree or remote host is scanned for a count.
+- CMD and PowerShell file commands route locally. Exit 127 hints are platform-specific text. A matching name skips a second PATH search on WSL. There is no automatic translation or execution of the suggestion. Native commands with overlapping names still run normally.
+- The shared checkout included concurrent shell-option and inspection-policy edits. The corresponding helpers live in `internal/safety/options.go`. Dynamic `-c` arguments retain the `dynamic_command_name` hazard. No new Go modules were added.
+
+Verification ran on WSL2 Ubuntu with Go 1.26.12 and Bubblewrap. The uncached race suite passed, the offline eval passed 25/25, and the 30-second `FuzzAnalyze` run passed 251,342 executions. Lint reported zero issues and govulncheck reported no known vulnerabilities. The unchanged 350-command policy evaluation recorded 0/178 false allows and 12/172 false denials.
+
+| Measurement | Result |
+| --- | ---: |
+| Stripped static Linux amd64 CLI, `CGO_ENABLED=0` | 8,663,202 bytes |
+| Stripped macOS arm64 CLI, cross-build only | 8,182,386 bytes |
+| Ordinary startup to prompt, median / p99 of 30 | 5.925 / 8.137 ms |
+| Ordinary idle RSS, median / p99 of 30 | 9.762 / 9.969 MiB |
+| Local hints for `md`, `xcopy`, `Get-FileHash` | 2.308 / 2.901 / 2.529 µs per call |
+
+The live tmux run used Bash and a temporary home. `cd -`, nested pushes, `dirs`, two pops and `pwd` returned to the starting directory. The three Windows commands exited 127 and displayed `mkdir -p`, `cp -r` and `sha256sum` hints. All eleven commands had shell routes in the audit. Hint timings exclude process launch and terminal rendering. Native macOS and Git Bash were not exercised.
+
 ## 4a. Post-`v0.2` Backlog
 
 - **Bubble Tea v2 migration:** Stay on the deprecated `github.com/charmbracelet` v1 modules for `v0.2` (approved after Stage 4A). After `v0.2`, move to `charm.land/bubbletea/v2`, `lipgloss/v2` and `bubbles/v2`. This removes the init-time OSC 11 + DSR terminal query. Update TECH_STACK first, then re-measure startup.

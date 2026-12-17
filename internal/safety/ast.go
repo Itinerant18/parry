@@ -59,7 +59,6 @@ type SafetyVerdict struct {
 
 var (
 	awkSystem = regexp.MustCompile(`\bsystem\s*\(`)
-	sedWrite  = regexp.MustCompile(`(^|[;\n[:space:]])[we]([[:space:]]|$)|[/|][0-9igp]*[we]`)
 
 	readOnlyBinaries = map[string]bool{
 		"ls": true, "ll": true, "la": true, "cat": true, "head": true, "tail": true,
@@ -73,6 +72,13 @@ var (
 		"dirname": true, "realpath": true, "readlink": true, "tree": true, "history": true,
 		"dig": true, "nslookup": true, "host": true, "ping": true, "ifconfig": true, "ip": true,
 		"netstat": true, "ss": true, "sw_vers": true, "sysctl": true, "vm_stat": true,
+		"bat": true, "batcat": true, "eza": true, "exa": true, "lsd": true, "dust": true,
+		"duf": true, "ncdu": true, "tac": true, "nl": true, "rev": true, "strings": true,
+		"hexdump": true, "xxd": true, "od": true, "zcat": true, "gzcat": true, "bzcat": true,
+		"xzcat": true, "zless": true, "zgrep": true, "locate": true, "plocate": true,
+		"comm": true, "paste": true, "fold": true, "column": true, "md5sum": true,
+		"sha1sum": true, "sha256sum": true, "shasum": true, "b2sum": true, "cksum": true,
+		"getfacl": true, "lsattr": true, "dirs": true,
 	}
 
 	mutatingBinaries = map[string]bool{
@@ -81,12 +87,17 @@ var (
 		"rsync": true, "scp": true, "brew": true, "npm": true, "pnpm": true, "yarn": true,
 		"pip": true, "pip3": true, "uv": true, "go": true, "cargo": true, "make": true,
 		"open": true, "pbcopy": true, "xclip": true, "cd": true, "export": true,
+		// The guard corpus denies cd. Apply the same floor to stack changes.
+		"pushd": true, "popd": true,
+		"bzip2": true, "bunzip2": true, "xz": true, "unxz": true, "zstd": true,
+		"unzstd": true, "7z": true, "patch": true, "split": true, "csplit": true,
+		"mktemp": true, "rename": true, "xdg-open": true, "explorer.exe": true,
 	}
 
 	destructiveBinaries = map[string]bool{
 		"rm": true, "rmdir": true, "shred": true, "srm": true, "unlink": true,
 		"dd": true, "mkfs": true, "fdisk": true, "diskutil": true, "parted": true,
-		"chmod": true, "chown": true, "chgrp": true, "chattr": true,
+		"chmod": true, "chown": true, "chgrp": true, "chattr": true, "setfacl": true,
 		"kill": true, "killall": true, "pkill": true, "truncate": true,
 		"shutdown": true, "reboot": true, "halt": true, "poweroff": true,
 		"iptables": true, "nft": true, "ufw": true, "pfctl": true,
@@ -444,6 +455,17 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 					return
 				}
 			}
+			// Literal assignments were checked by checkArgumentTraps; a
+			// dynamic value (env LD_PRELOAD=$X ls) still sets the variable.
+			for i, arg := range restArgs[:idx] {
+				if !strings.Contains(arg, "=") || strings.HasPrefix(arg, "-") {
+					continue
+				}
+				if i < len(restLits) && restLits[i] != "" {
+					continue
+				}
+				a.checkDynamicEnvAssign(arg)
+			}
 		}
 		if idx < len(restArgs) {
 			a.classifyCommandTokens(restArgs[idx:], restLits[idx:], depth+1)
@@ -454,18 +476,55 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	// 4. Nested shell interpreters (sh -c "...", bash -c "...")
 	if shellInterpreters[bin] {
 		a.addHazard("wrapper_unwrap")
-		for i, flag := range restLits {
+		hasC := false
+		for i := 0; i < len(restArgs); i++ {
+			flag, raw := restLits[i], restArgs[i]
 			if flag == "" {
+				if hasC {
+					a.inspectScript(restLits, i, depth)
+					return
+				}
 				a.escalate(RiskUnknownEscalated, "Dynamic shell argument")
 				return
 			}
-			if flag == "--" || !strings.HasPrefix(flag, "-") {
+			if raw == "--" {
+				if hasC {
+					a.inspectScript(restLits, i+1, depth)
+					return
+				}
 				break
 			}
-			if !strings.HasPrefix(flag, "--") && strings.Contains(flag, "c") {
-				a.inspectScript(restLits, i+1, depth)
-				return
+			if !strings.HasPrefix(raw, "-") && !strings.HasPrefix(raw, "+") {
+				if hasC {
+					a.inspectScript(restLits, i, depth)
+					return
+				}
+				break
 			}
+			if strings.HasPrefix(raw, "--") {
+				if shellOptionTakesValue(raw) {
+					i++
+				}
+				continue
+			}
+			// Option clusters may mix letters and value-taking options
+			// (-co option, -oc option). o/O always consume the next
+			// argument, and the command string is the first operand once
+			// -c has been seen anywhere in the options.
+			for _, opt := range raw[1:] {
+				switch opt {
+				case 'c':
+					hasC = true
+				case 'o', 'O':
+					if i+1 < len(restArgs) {
+						i++
+					}
+				}
+			}
+		}
+		if hasC {
+			a.inspectScript(restLits, len(restLits), depth)
+			return
 		}
 		a.escalate(RiskMutating, "Invoking shell interpreter "+bin)
 		return
@@ -491,7 +550,8 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 
 	// 7. Subcommand-aware tools
 	switch bin {
-	case "awk", "gawk", "sed", "curl", "base64", "find", "date", "tree", "rg", "fd", "yq":
+	case "awk", "gawk", "sed", "curl", "base64", "find", "date", "tree", "rg", "fd", "yq",
+		"bat", "batcat", "ncdu", "xxd", "dust", "zless", "rsync", "ip", "ifconfig", "sysctl":
 		for i, lit := range restLits {
 			if lit == "" && restArgs[i] != "''" && restArgs[i] != "\"\"" {
 				a.escalate(RiskUnknownEscalated, "Dynamic flags or script cannot be verified for "+bin)
@@ -500,7 +560,24 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		}
 	}
 	switch bin {
+	case "rsync":
+		for _, arg := range restLits {
+			if arg == "--" {
+				break
+			}
+			if arg == "--delete" || strings.HasPrefix(arg, "--delete-") || arg == "--del" || arg == "--remove-source-files" {
+				a.addHazard("destructive_flag")
+				a.escalate(RiskDestructive, "rsync can delete files: "+arg)
+				return
+			}
+		}
+		a.escalate(RiskMutating, "Mutating command: rsync")
+		return
 	case "sort":
+		if hasShortOrLongFlag(restArgs, 0, "--compress-program") {
+			a.addHazard("sort_compress_program")
+			a.escalate(RiskUnknownEscalated, "sort --compress-program runs an arbitrary program")
+		}
 		if hasShortOrLongFlag(restArgs, 'o', "--output") {
 			a.escalate(RiskMutating, "sort writes to an output file")
 		}
@@ -509,6 +586,15 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		if hasShortOrLongFlag(restArgs, 'o', "--output") {
 			a.escalate(RiskMutating, "base64 writes to an output file")
 		}
+		return
+	case "ip":
+		a.classifyIP(restArgs)
+		return
+	case "ifconfig":
+		a.classifyIfconfig(restArgs)
+		return
+	case "sysctl":
+		a.classifySysctl(restArgs)
 		return
 	case "git":
 		a.classifyGit(restArgs)
@@ -520,11 +606,7 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		a.classifyKubectl(restArgs)
 		return
 	case "sed":
-		if hasShortOrLongFlag(restArgs, 'i', "--in-place") {
-			a.escalate(RiskMutating, "sed -i modifies files in place")
-		} else if hasShortOrLongFlag(restArgs, 'f', "--file") || sedWrite.MatchString(strings.Join(restArgs, " ")) {
-			a.escalate(RiskUnknownEscalated, "sed script can write files or execute commands")
-		}
+		a.classifySed(restArgs, restLits)
 		return
 	case "awk", "gawk":
 		joined := strings.Join(restArgs, " ")
@@ -609,6 +691,15 @@ func (a *analyzer) classifyGit(args []string) {
 	for len(args) >= 2 && (args[0] == "-C" || args[0] == "--git-dir" || args[0] == "--work-tree") {
 		args = args[2:]
 	}
+	// --exec-path points git at another directory of git-* helpers, which is
+	// arbitrary code execution even for read verbs.
+	for _, arg := range args {
+		if arg == "--exec-path" || strings.HasPrefix(arg, "--exec-path=") {
+			a.addHazard("git_exec_path")
+			a.escalate(RiskUnknownEscalated, "git --exec-path can run arbitrary programs")
+			break
+		}
+	}
 	// Config overrides before the subcommand (core.pager, core.fsmonitor,
 	// alias.x=!cmd ...) can run arbitrary commands even for "read" verbs.
 	for _, arg := range args {
@@ -627,6 +718,12 @@ func (a *analyzer) classifyGit(args []string) {
 	sub := firstSubcommand(args)
 	switch sub {
 	case "", "status", "log", "diff", "show", "rev-parse", "describe", "ls-files", "blame", "shortlog", "config":
+		// --ext-diff and --textconv run programs named by repository
+		// configuration (.git/config, .gitattributes), i.e. by the repo.
+		if hasShortOrLongFlag(args, 0, "--ext-diff") || hasShortOrLongFlag(args, 0, "--textconv") {
+			a.addHazard("git_external_diff")
+			a.escalate(RiskUnknownEscalated, "git can run an external diff program")
+		}
 		if sub == "config" && (hasShortOrLongFlag(args, 0, "--global") || hasShortOrLongFlag(args, 0, "--unset") || len(args) > 2) {
 			a.escalate(RiskMutating, "git config may modify git configuration")
 		}
@@ -961,6 +1058,7 @@ var execEnv = map[string]bool{
 	"GIT_SSH": true, "GIT_SSH_COMMAND": true, "GIT_EXTERNAL_DIFF": true, "GIT_EXEC_PATH": true,
 	"GIT_ASKPASS": true, "SSH_ASKPASS": true, "GIT_PROXY_COMMAND": true, "LESSOPEN": true,
 	"LESSCLOSE": true, "PERL5OPT": true, "PERL5LIB": true, "PYTHONSTARTUP": true,
+	"BAT_PAGER": true, "BAT_CONFIG_PATH": true, "BAT_OPTS": true, "LESS": true, "GREP": true,
 	"PYTHONPATH": true, "NODE_OPTIONS": true, "RUBYOPT": true, "BROWSER": true,
 }
 
@@ -978,9 +1076,86 @@ func (a *analyzer) checkEnvAssign(assign string) {
 	}
 }
 
+// The default browser can delete entries and launch a shell. Only accept
+// options with known arity so that a flag value cannot masquerade as -rr.
+func (a *analyzer) classifyNCDU(args []string) {
+	readFlags := 0
+	noDelete, noShell := false, false
+	for _, arg := range args {
+		switch {
+		case arg == "--disable-delete":
+			noDelete = true
+		case arg == "--disable-shell":
+			noShell = true
+		case strings.HasPrefix(arg, "-") && strings.Trim(arg[1:], "rxqeL012") == "":
+			readFlags += strings.Count(arg, "r")
+		case strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, "*?[{"):
+			a.escalate(RiskMutating, "ncdu may export files or enable interactive changes")
+			return
+		}
+	}
+	if (!noDelete && readFlags < 1) || (!noShell && readFlags < 2) {
+		a.escalate(RiskMutating, "ncdu can delete files or start a shell; use -rr for inspection")
+	}
+}
+
+// xxd stops parsing flags at the first input name. Even a dash-prefixed
+// second operand is an output path, and a single glob can produce both.
+func (a *analyzer) classifyXXD(args []string) {
+	options, input := true, false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case strings.ContainsAny(arg, "*?[{"):
+			a.escalate(RiskUnknownEscalated, "xxd expansion can introduce an output file")
+			return
+		case options && arg == "--":
+			options = false
+		case options && strings.HasPrefix(arg, "-") && arg != "-":
+			switch arg {
+			case "-l", "-s", "-c", "-g", "-o", "-n":
+				i++
+				if i < len(args) && strings.ContainsAny(args[i], "*?[{") {
+					a.escalate(RiskUnknownEscalated, "xxd option value may expand")
+					return
+				}
+			case "-r", "-revert", "--revert":
+				a.escalate(RiskMutating, "xxd reverse mode may patch a file")
+			}
+		case input:
+			if arg != "-" {
+				a.addHazard("file_redirect")
+				if isSensitivePath(arg) || a.protectedByPolicy(arg) {
+					a.escalate(RiskDestructive, "xxd writes to a sensitive path")
+				} else {
+					a.escalate(RiskMutating, "xxd writes its output operand")
+				}
+			}
+			return
+		default:
+			input, options = true, false
+		}
+	}
+}
+
 // checkArgumentTraps covers arguments that turn an otherwise read-only tool
 // into code execution or a file write.
 func (a *analyzer) checkArgumentTraps(bin string, args []string) {
+	switch bin {
+	case "bat", "batcat", "zless", "dust", "rsync":
+		// An unqualified glob can turn a filename into a flag. Quoting
+		// information is lost during wrapper unwrapping, so fail closed.
+		for _, arg := range args {
+			if arg == "--" {
+				break
+			}
+			option, _, _ := strings.Cut(arg, "=")
+			if i := strings.IndexAny(option, "*?[{"); i == 0 || (i > 0 && (option[0] == '-' || option[0] == '+')) {
+				a.escalate(RiskUnknownEscalated, "Expansion can introduce options for "+bin)
+				break
+			}
+		}
+	}
 	switch bin {
 	case "env", "export", "declare", "typeset", "readonly", "local":
 		for _, arg := range args {
@@ -1013,7 +1188,25 @@ func (a *analyzer) checkArgumentTraps(bin string, args []string) {
 		if hasShortOrLongFlag(args, 'x', "--exec") || hasShortOrLongFlag(args, 'X', "--exec-batch") {
 			a.escalate(RiskUnknownEscalated, "fd can execute a command on matches")
 		}
-	case "less", "more":
+	case "bat", "batcat":
+		if slices.Contains(args, "cache") || hasShortOrLongFlag(args, 0, "--generate-config-file") {
+			a.escalate(RiskMutating, "bat can change its cache or configuration")
+		}
+		if hasShortOrLongFlag(args, 0, "--pager") || hasShortOrLongFlag(args, 0, "--lessopen") {
+			a.escalate(RiskUnknownEscalated, "bat can invoke a custom pager or preprocessor")
+		}
+	case "dust":
+		if hasShortOrLongFlag(args, 'j', "--output-json") {
+			a.escalate(RiskMutating, "dust may export a JSON file")
+		}
+	case "ncdu":
+		a.classifyNCDU(args)
+	case "xxd":
+		a.classifyXXD(args)
+	case "zless", "less", "more":
+		if hasShortOrLongFlag(args, 'o', "--log-file") || hasShortOrLongFlag(args, 'O', "--LOG-FILE") {
+			a.escalate(RiskMutating, "Pager can write a log file")
+		}
 		// +cmd runs pager commands at start-up; "!" and "|" reach a shell.
 		for _, arg := range args {
 			if strings.HasPrefix(arg, "+") && strings.ContainsAny(arg, "!|") {

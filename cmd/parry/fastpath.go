@@ -82,18 +82,47 @@ func fastDiagnosis(cmd string, res exec.Result, sandboxed bool, goos string, loo
 // then macOS when it differs. Hints are text only, never run.
 var windowsEquivalents = map[string][2]string{
 	"cls": {"clear"}, "dir": {"ls -la"}, "copy": {"cp"}, "xcopy": {"cp -r"}, "robocopy": {"rsync -a"},
-	"move": {"mv"}, "del": {"rm"}, "erase": {"rm"}, "rd": {"rm -r"}, "md": {"mkdir -p"}, "ren": {"mv"},
+	"move": {"mv"}, "del": {"rm"}, "erase": {"rm"}, "rd": {"rmdir (empty directory) or rm -r (recursive)"}, "md": {"mkdir -p"}, "ren": {"mv"},
 	"where": {"which (or command -v)"}, "findstr": {"grep (or rg)"},
+	"mklink":  {"ln -s <target> <link> (ln for a hard link)"},
+	"attrib":  {"lsattr or chattr for file attributes", "ls -lO or chflags for file flags"},
+	"icacls":  {"getfacl or setfacl", "ls -le or chmod +a"},
+	"takeown": {"chown <owner> <path>"},
+	"fc":      {"diff (text) or cmp (binary)"}, "comp": {"cmp"},
+	"compact":  {"gzip -k <file> (separate file, no direct NTFS equivalent)"},
+	"expand":   {"cabextract <archive.cab> (CAB files, requires cabextract)"},
+	"makecab":  {"gcab -c <archive.cab> <files> (requires gcab)"},
+	"certutil": {"sha256sum <file> for SHA-256 or openssl x509 for certificates", "shasum -a 256 <file> for SHA-256 or openssl x509 for certificates"},
+	"fsutil":   {"stat <path> or df -h (depends on subcommand)"},
+	"chkdsk":   {"fsck -n <unmounted-device> (check only)", "diskutil verifyVolume <volume>"},
 	"ipconfig": {"ip a", "ifconfig"}, "tasklist": {"ps aux"}, "taskkill": {"kill <pid> or pkill <name>"},
 	"systeminfo": {"uname -a (and lscpu, free -h)", "uname -a (and sw_vers)"}, "ver": {"uname -r", "sw_vers"},
-	"setx": {"export NAME=value (add it to your shell rc to persist)"},
-	"clip": {"xclip -selection clipboard (clip.exe on WSL)", "pbcopy"},
-	"start": {"xdg-open (explorer.exe on WSL)", "open"},
+	"setx":       {"export NAME=value (add it to your shell rc to persist)"},
+	"clip":       {"xclip -selection clipboard (clip.exe on WSL)", "pbcopy"},
+	"start":      {"xdg-open (explorer.exe on WSL)", "open"},
 	"powershell": {"pwsh (or powershell.exe on WSL)"},
 	// PowerShell cmdlets and aliases (case-insensitive).
 	"get-childitem": {"ls -la"}, "gci": {"ls -la"}, "get-content": {"cat"}, "gc": {"cat"},
 	"set-location": {"cd"}, "sl": {"cd"}, "get-location": {"pwd"}, "copy-item": {"cp"},
 	"move-item": {"mv"}, "remove-item": {"rm"}, "select-string": {"grep (or rg)"}, "sls": {"grep (or rg)"},
+	"push-location": {"pushd"}, "pop-location": {"popd"},
+	"new-item":    {"touch <file> or mkdir <directory>"},
+	"rename-item": {"mv"}, "rni": {"mv"}, "cpi": {"cp"},
+	"clear-content": {"truncate -s 0 <file>", ": > <file>"},
+	"clc":           {"truncate -s 0 <file>", ": > <file>"},
+	"set-content":   {"printf '%s\\n' <text> > <file>"},
+	"add-content":   {"printf '%s\\n' <text> >> <file>"},
+	"out-file":      {"<command> > <file> (>> to append)"}, "tee-object": {"tee <file>"},
+	"compare-object": {"diff <file1> <file2>"}, "measure-object": {"wc (lines, words and bytes)"},
+	"sort-object": {"sort"}, "get-unique": {"uniq (adjacent duplicates)"},
+	"get-acl": {"getfacl", "ls -le"}, "set-acl": {"setfacl", "chmod +a"},
+	"compress-archive": {"zip -r <archive.zip> <path>"}, "expand-archive": {"unzip <archive.zip> -d <directory>"},
+	"get-filehash": {"sha256sum <file>", "shasum -a 256 <file>"},
+	"get-psdrive":  {"df -h (filesystem drives)"}, "get-volume": {"lsblk -f", "diskutil list"},
+	"resolve-path": {"realpath"}, "split-path": {"dirname (or basename for the leaf)"},
+	"join-path": {"printf '%s/%s\\n' <parent> <child>"}, "test-path": {"test -e <path>"},
+	"invoke-item": {"xdg-open (explorer.exe on WSL)", "open"},
+	"format-hex":  {"hexdump -C (or xxd)"}, "fhx": {"hexdump -C (or xxd)"},
 	"get-process": {"ps aux"}, "gps": {"ps aux"}, "stop-process": {"kill <pid> or pkill <name>"},
 	"invoke-webrequest": {"curl -LO <url>"}, "iwr": {"curl -LO <url>"},
 	"invoke-restmethod": {"curl -s <url> | jq"}, "irm": {"curl -s <url> | jq"},
@@ -129,6 +158,14 @@ func windowsHint(cmd string, res exec.Result, goos string, lookPath func(string)
 // PATH. Binary names come from the AST, never from stderr text.
 func missingBinary(cmd string, lookPath func(string) (string, error)) string {
 	bins := safety.Analyze(cmd, false).ParsedBinaries
+	// A Windows command at the failing end of a pipeline needs no second
+	// PATH search. On WSL a miss across Windows mounts can take 200 ms.
+	if len(bins) > 0 {
+		last := bins[len(bins)-1]
+		if windowsEquivalent(last, "linux") != "" {
+			return last
+		}
+	}
 	for _, b := range bins {
 		if lookPath == nil {
 			return b

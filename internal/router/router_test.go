@@ -3,6 +3,7 @@ package router
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -203,5 +204,35 @@ func TestWindowsMuscleMemoryRoutesToShell(t *testing.T) {
 	// ? still forces the model.
 	if got := Classify("?ipconfig /all"); got.Kind != RouteAI {
 		t.Errorf("?ipconfig = %s", got.Kind)
+	}
+}
+
+func TestFileCommandsWithoutPath(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	names := strings.Fields(`md rd del erase xcopy robocopy ren mklink attrib icacls takeown fc comp compact
+		expand makecab certutil fsutil chkdsk cls dir findstr where gci rni cpi clc sls fhx
+		Get-Location Set-Location Push-Location Pop-Location Get-ChildItem New-Item Copy-Item Move-Item
+		Rename-Item Remove-Item Clear-Content Get-Content Set-Content Add-Content Out-File Tee-Object
+		Select-String Compare-Object Measure-Object Sort-Object Get-Unique Get-Acl Set-Acl Compress-Archive
+		Expand-Archive Get-FileHash Get-PSDrive Get-Volume Resolve-Path Split-Path Join-Path Test-Path
+		Invoke-Item Format-Hex`)
+	for _, name := range names {
+		for _, word := range []string{name, strings.ToLower(name), strings.ToUpper(name)} {
+			line := word + " example.txt"
+			want := Decision{Kind: RouteShell, Payload: line}
+			if Classify(line) != want || Preview(line) != want {
+				t.Errorf("misrouted %q", line)
+			}
+		}
+	}
+	for _, line := range []string{"where /r C:\\ tools.exe", "where cmd pwsh", "XCOPY.EXE a b", "bat file", "sha256sum sample", "ncdu folder", "pushd sub"} {
+		if got := Classify(line); got.Kind != RouteShell {
+			t.Errorf("%q: %+v", line, got)
+		}
+	}
+	for _, line := range []string{"copy the logs", "move this file", "find all containers", "where is nginx", "Where is nginx", "set-up a database", "?Get-FileHash file"} {
+		if got := Classify(line); got.Kind != RouteAI {
+			t.Errorf("%q: %+v", line, got)
+		}
 	}
 }

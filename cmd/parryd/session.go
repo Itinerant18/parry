@@ -26,6 +26,7 @@ import (
 type session struct {
 	*server
 	cwd, mode      string
+	directories    exec.DirectoryState
 	pending        *core.Approval
 	history        []llm.HistorySnapshot
 	intent         string
@@ -319,7 +320,7 @@ func (s *session) run(ctx context.Context, w *wire, id json.RawMessage, p object
 	if a.Route() == "ai_discovery" {
 		stdout, stderr = io.Discard, io.Discard
 	}
-	res := exec.RunWithPolicy(ctx, cmd, s.cwd, a.Sandboxed(), s.timeout, stdout, stderr, gate.Policy)
+	res := s.directories.RunWithPolicy(ctx, cmd, s.cwd, a.Sandboxed(), s.timeout, stdout, stderr, gate.Policy)
 	s.recordRun(a, v, res.ExitCode)
 	if out.flush() != nil || errOut.flush() != nil {
 		return nil, &rpcError{-32603, "Stream closed"}
