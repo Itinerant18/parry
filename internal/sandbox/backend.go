@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
+
+	native "github.com/Itinerant18/parry/internal/shell"
 )
 
 type Policy struct {
@@ -64,9 +66,7 @@ func (NoopFallbackBackend) Probe(context.Context) error {
 	return errors.New("kernel sandbox unavailable")
 }
 func (NoopFallbackBackend) WrapCommand(shell, command, cwd string, _ Policy) *exec.Cmd {
-	c := exec.Command(shell, "-c", command)
-	c.Dir = cwd
-	return c
+	return native.Command(shell, command, cwd)
 }
 
 // SandboxExecBackend restricts filesystem writes. The default policy does not isolate network

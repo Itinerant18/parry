@@ -3,13 +3,14 @@
 Type a command or ask a question in the same terminal. Review what the model proposes before it runs.
 Start with `--guard` if you want the same review for writes you type yourself.
 
-**Fastest start with the current source build** — run `parry init` in your shell
+**Fastest start** — run `parry init` in your shell
 or `:setup` inside Parry. [Pick a provider](#ai-provider-setup) or choose **0**
 to stay offline. Shell commands work immediately, even if you skip setup.
 
-This guide covers the [v0.4.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.4.0)
-and the Windows Terminal profile added in [`0e399e4`](https://github.com/Itinerant18/parry/commit/0e399e4e0b4931849fb2721e18befad9ea04c32a).
-See the [measured results](../README.md#v040-measurements).
+This guide covers the [v0.5.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.5.0),
+which includes `parry init`, `:setup` and the WSL2 profile. The native Windows
+instructions apply to this checkout and future releases with Windows ZIPs.
+See the [v0.4.0 measured results](../README.md#v040-measurements).
 
 [Install](#install) · [Providers](#ai-provider-setup) · [First two minutes](#first-two-minutes) ·
 [Configuration](#configuration) · [Automation](#automation) · [Troubleshooting](#troubleshooting)
@@ -42,8 +43,8 @@ Linux x86-64 uses `linux_amd64` and 64-bit Arm uses `linux_arm64`.
 
 ### Install the release archive
 
-This block selects the v0.4.0 archive for the current machine, downloads the
-[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.4.0/checksums.txt)
+This block selects the v0.5.0 archive for the current machine, downloads the
+[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.5.0/checksums.txt)
 and checks just that archive before installing both binaries. macOS can use
 `shasum -a 256` when `sha256sum` is unavailable. The daemon stays stopped.
 
@@ -55,10 +56,10 @@ and checks just that archive before installing both binaries. macOS can use
     Darwin-x86_64) target=darwin_amd64 ;;
     Linux-aarch64|Linux-arm64) target=linux_arm64 ;;
     Linux-x86_64) target=linux_amd64 ;;
-    *) echo "No v0.4.0 archive for this system" >&2; exit 1 ;;
+    *) echo "No v0.5.0 archive for this system" >&2; exit 1 ;;
   esac
-  base=https://github.com/Itinerant18/parry/releases/download/v0.4.0
-  archive="parry_0.4.0_$target.tar.gz"
+  base=https://github.com/Itinerant18/parry/releases/download/v0.5.0
+  archive="parry_0.5.0_$target.tar.gz"
   cd "$(mktemp -d)"
   curl -fsSLO "$base/$archive"
   curl -fsSLO "$base/checksums.txt"
@@ -76,12 +77,14 @@ and checks just that archive before installing both binaries. macOS can use
 )
 ```
 
-Expect `OK` and `parry 0.4.0`. Continue with [the first launch](#first-launch).
+Expect `OK` and `parry 0.5.0`. To upgrade, stop any running `parryd`, run the
+same block again, then restart `parryd` and reopen any open Parry tabs. Continue
+with [the first launch](#first-launch).
 
 ### Install with Go
 
-For `parry init` and `:setup`, build the current checkout from its repository
-root. The v0.4.0 archive predates the menu. Use Go 1.25 or newer.
+To build the current checkout instead, run this from its repository root.
+Use Go 1.25 or newer.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -93,7 +96,7 @@ parry init
 For a **tagged release** instead, use the following instructions.
 
 With [Go](https://go.dev/doc/install) 1.25.0 or newer, install the CLI on Linux or macOS.
-`@latest` follows new releases. Substitute `@v0.4.0` to pin this version.
+`@latest` follows new releases. Substitute `@v0.5.0` to pin this version.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -151,6 +154,52 @@ Bash on Ubuntu. Skip it if a new login shell already finds Parry.
 ```
 
 ### Windows Terminal desktop setup
+
+#### Native Windows
+
+Use a regular PowerShell window in this checkout with Go 1.25 or newer.
+Go selects x64 (`amd64`) or ARM64 (`arm64`) from the installed toolchain.
+
+```powershell
+$env:CGO_ENABLED = '0'
+go build -trimpath -ldflags="-s -w" -o parry.exe ./cmd/parry
+.\parry.exe --version
+.\parry.exe preview --json "Remove-Item -Recurse temp"
+.\parry.exe init
+.\parry.exe
+```
+
+You can also run `parry.exe` from CMD. For a release with Windows artifacts,
+verify the matching `parry_<version>_windows_amd64.zip` or
+`parry_<version>_windows_arm64.zip` against `checksums.txt` with
+`Get-FileHash -Algorithm SHA256`, then extract it to a permanent folder.
+The Windows ZIP contains the CLI. The daemon runs on Linux and macOS.
+
+To add a profile, run the installer from the checkout with the path to the
+executable you plan to keep. You can omit `-Executable` when it is on PATH.
+
+```powershell
+.\contrib\windows-terminal\install.ps1 -Native -Executable .\parry.exe
+```
+
+Restart Windows Terminal and select **parry (native)**. The installer writes
+a separate [fragment](../contrib/windows-terminal/parry-native.json) and leaves
+the WSL profile alone.
+
+Commands use `pwsh.exe`, then Windows PowerShell, then `cmd.exe` in order of
+availability. PowerShell runs with `-NoProfile`. Commands start fresh processes.
+Parry keeps the directory and stack for standalone commands such as
+`cd "C:\Program Files"`, `pushd ..`, `dirs`, `popd` and `cd -`. Interactive tools
+use the console directly. Persistent `:pty` and `--pty` are unavailable.
+
+**Safety on Windows.** Ordinary `:ro` uses static checks alone. There is no
+kernel sandbox, so automatic reads and two-phase discovery stay disabled.
+`--guard` starts in read-only mode and blocks execution until you choose
+`:rw`. Writes then require approval. Preview lists literal targets when it
+can verify them. Expressions, wildcards and recursive contents may have
+unknown impact. Use WSL2 with working Bubblewrap for kernel-enforced reads.
+
+#### Ubuntu in WSL2
 
 1. Install [Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/install).
    On Windows 11 or Windows 10 build 19041 or newer, run the following in
@@ -464,9 +513,14 @@ See [guard behavior and limits](guard.md).
 
 ### User file
 
-The default location is `~/.config/parry/config.yaml`. An absolute
+Native Windows stores `config.yaml` and `credentials` in
+`%APPDATA%\parry`, with the audit log in `%USERPROFILE%\.parry\audit.jsonl`.
+Setup uses a private Windows access control list. Files must belong to your
+account. Linked files and grants to unrelated accounts are rejected.
+
+On Linux and macOS the default location is `~/.config/parry/config.yaml`. An absolute
 `XDG_CONFIG_HOME` moves it to `$XDG_CONFIG_HOME/parry/config.yaml`.
-Setup writes the settings file with mode `0600` and stores pasted keys separately
+On Unix, setup writes the settings file with mode `0600` and stores pasted keys separately
 in `credentials` beside it. This is a plaintext file protected by OS permissions.
 Parry requires a user-owned `0700` directory and user-owned `0600` credentials file.
 Keys never go into setup history, the audit log or YAML. The process environment
@@ -702,7 +756,11 @@ sandbox permissions so it probes again.
 
 ### Why is the Windows profile missing or closing immediately?
 
-Run these checks in Windows PowerShell.
+For **parry (native)**, check the executable path in
+`%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\parry\parry-native.json`.
+Run the native installer again if you moved the executable.
+
+For the WSL2 profile, run these checks in Windows PowerShell.
 
 ```powershell
 wsl.exe -l -v

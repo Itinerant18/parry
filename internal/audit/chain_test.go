@@ -10,7 +10,14 @@ import (
 
 func TestVerifyAuditCheckpoint(t *testing.T) {
 	l := &Logger{Path: filepath.Join(t.TempDir(), "audit.jsonl")}
-	if err := os.WriteFile(l.Path, []byte("{\"timestamp\":\"legacy\"}\n"), 0600); err != nil {
+	f, err := openAuditFile(l.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString("{\"timestamp\":\"legacy\"}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.LogIntent(Entry{Command: "pwd"}); err != nil {

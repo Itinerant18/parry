@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +17,7 @@ import (
 
 	"github.com/Itinerant18/parry/internal/safety"
 	"github.com/Itinerant18/parry/internal/sandbox"
-	"mvdan.cc/sh/v3/syntax"
+	"github.com/Itinerant18/parry/internal/shell"
 )
 
 // Result captures execution status, updated working directory, and bounded streams.
@@ -83,14 +84,14 @@ func (d *DirectoryState) runWithPolicy(ctx context.Context, command, cwd string,
 	}
 	// The REPL handles approval. Enforce absolute denials here too, including
 	// for callers using the AST-only fallback or a direct TTY handoff.
-	verdict := safety.AnalyzeWithPolicy(command, readOnly, rules)
+	verdict := safety.AnalyzeNative(command, readOnly, rules)
 	if verdict.ApprovalPolicy == safety.PolicyHardBlock {
 		return failureTo(stderr, cwd, 126, errors.New("blocked by safety policy"))
 	}
 	changesDir := slices.ContainsFunc(verdict.ParsedBinaries, func(bin string) bool {
 		return bin == "cd" || bin == "pushd" || bin == "popd"
 	})
-	if !agent && (changesDir || slices.Contains(verdict.ParsedBinaries, "dirs")) {
+	if !agent && (runtime.GOOS == "windows" || changesDir || slices.Contains(verdict.ParsedBinaries, "dirs")) {
 		if args, ok := directoryArgs(command); ok {
 			return d.builtin(args, cwd, stdout, stderr)
 		}
@@ -100,12 +101,12 @@ func (d *DirectoryState) runWithPolicy(ctx context.Context, command, cwd string,
 	if readOnly {
 		backend = sessionSandbox().Backend
 	}
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
+	shellPath := shell.Path()
+	if shellPath == "" {
+		return failureTo(stderr, cwd, 127, errors.New("no native shell found on PATH"))
 	}
 	if agent {
-		shell = "/bin/sh"
+		shellPath = "/bin/sh"
 	}
 	policy := sandbox.Policy{ReadOnly: readOnly, IsolateNetwork: agent}
 	// A foreground terminal session owns the keyboard: parry's stdout is the
@@ -116,7 +117,12 @@ func (d *DirectoryState) runWithPolicy(ctx context.Context, command, cwd string,
 		if stdout != os.Stdout {
 			return failureTo(stderr, cwd, 126, errors.New("interactive command needs a terminal"))
 		}
-		return runInteractiveTTY(d.child(backend.WrapCommand(shell, command, cwd, policy)))
+		if runtime.GOOS == "windows" && timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		return runInteractiveTTY(ctx, d.child(backend.WrapCommand(shellPath, command, cwd, policy)))
 	}
 
 	if timeout > 0 {
@@ -126,7 +132,7 @@ func (d *DirectoryState) runWithPolicy(ctx context.Context, command, cwd string,
 	}
 
 	var dirFile *os.File
-	if !readOnly && changesDir {
+	if runtime.GOOS != "windows" && !readOnly && changesDir {
 		var err error
 		dirFile, err = cwdCapture()
 		if err != nil {
@@ -136,7 +142,7 @@ func (d *DirectoryState) runWithPolicy(ctx context.Context, command, cwd string,
 		// or user input and preserves the status of the original command.
 		command = "trap 'command pwd -P >&3' EXIT\n" + command
 	}
-	c := d.child(backend.WrapCommand(shell, command, cwd, policy))
+	c := d.child(backend.WrapCommand(shellPath, command, cwd, policy))
 	if agent {
 		c.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	}
@@ -165,10 +171,6 @@ func (d *DirectoryState) runWithPolicy(ctx context.Context, command, cwd string,
 	return res
 }
 
-func failure(cwd string, code int, err error) Result {
-	return failureTo(os.Stderr, cwd, code, err)
-}
-
 func failureTo(w io.Writer, cwd string, code int, err error) Result {
 	_, _ = fmt.Fprintln(w, err) // Result also carries the original error.
 	return Result{ExitCode: code, Stderr: err.Error(), NewCWD: cwd}
@@ -195,71 +197,6 @@ func (d *DirectoryState) child(c *exec.Cmd) *exec.Cmd {
 	return c
 }
 
-// Only intercept a standalone builtin with literal arguments. In particular
-// never discard a redirect, assignment, substitution or second statement.
-func directoryArgs(command string) ([]string, bool) {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
-	if err != nil || len(f.Stmts) != 1 {
-		return nil, false
-	}
-	st := f.Stmts[0]
-	call, ok := st.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) == 0 || len(call.Assigns) != 0 || len(st.Redirs) != 0 || st.Background || st.Negated || st.Coprocess {
-		return nil, false
-	}
-	args := []string{call.Args[0].Lit()}
-	switch args[0] {
-	case "cd", "pushd", "popd", "dirs":
-	default:
-		return nil, false
-	}
-	if args[0] == "cd" && len(call.Args) > 1 && strings.HasPrefix(call.Args[1].Lit(), "-") && call.Args[1].Lit() != "-" && call.Args[1].Lit() != "--" {
-		return nil, false
-	}
-	for _, w := range call.Args[1:] {
-		var b strings.Builder
-		for _, part := range w.Parts {
-			switch p := part.(type) {
-			case *syntax.Lit:
-				val := strings.ReplaceAll(p.Value, "\\ ", " ")
-				if strings.ContainsAny(val, "\\*?[]{}") {
-					return nil, false
-				}
-				if b.Len() == 0 && strings.HasPrefix(val, "~") {
-					if val != "~" && !strings.HasPrefix(val, "~/") {
-						return nil, false
-					}
-					if os.Getenv("HOME") == "" {
-						return nil, false
-					}
-					val = os.Getenv("HOME") + val[1:]
-				}
-				b.WriteString(val)
-			case *syntax.SglQuoted:
-				if p.Dollar {
-					return nil, false
-				}
-				b.WriteString(p.Value)
-			case *syntax.DblQuoted:
-				if p.Dollar {
-					return nil, false
-				}
-				for _, inner := range p.Parts {
-					lit, ok := inner.(*syntax.Lit)
-					if !ok || strings.Contains(lit.Value, "\\") {
-						return nil, false
-					}
-					b.WriteString(lit.Value)
-				}
-			default:
-				return nil, false
-			}
-		}
-		args = append(args, b.String())
-	}
-	return args, true
-}
-
 func (d *DirectoryState) builtin(args []string, cwd string, stdout, stderr io.Writer) Result {
 	bin, args := args[0], args[1:]
 	fail := func(msg string) Result {
@@ -267,7 +204,7 @@ func (d *DirectoryState) builtin(args []string, cwd string, stdout, stderr io.Wr
 	}
 	out := &boundedBuffer{max: maxCaptureBytes}
 	w := io.MultiWriter(stdout, out)
-	home := os.Getenv("HOME")
+	home, _ := os.UserHomeDir()
 	if bin == "dirs" {
 		var flags string
 		for _, arg := range args {
@@ -318,9 +255,7 @@ func (d *DirectoryState) builtin(args []string, cwd string, stdout, stderr io.Wr
 	if target == "" {
 		return fail("empty directory name")
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(cwd, target)
-	}
+	target = directoryTarget(cwd, target)
 	dir, err := filepath.Abs(target)
 	if err != nil {
 		return fail(err.Error())
@@ -354,13 +289,13 @@ func (d *DirectoryState) builtin(args []string, cwd string, stdout, stderr io.Wr
 }
 
 func (d *DirectoryState) printDirs(w io.Writer, cwd, flags string) {
-	home := os.Getenv("HOME")
+	home, _ := os.UserHomeDir()
 	for i := 0; i <= len(d.stack); i++ {
 		dir := cwd
 		if i > 0 {
 			dir = d.stack[len(d.stack)-i]
 		}
-		if !strings.Contains(flags, "l") && home != "" && (dir == home || strings.HasPrefix(dir, home+"/")) {
+		if !strings.Contains(flags, "l") && home != "" && (dir == home || strings.HasPrefix(dir, home+string(filepath.Separator))) {
 			dir = "~" + dir[len(home):]
 		}
 		if strings.Contains(flags, "v") {
@@ -401,6 +336,14 @@ func capturedDir(f *os.File, fallback string) string {
 		return fallback
 	}
 	return dir
+}
+
+func programName(word string) string {
+	name := filepath.Base(word)
+	if runtime.GOOS == "windows" {
+		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
+	}
+	return name
 }
 
 var interactiveBinaries = map[string]bool{
@@ -473,7 +416,7 @@ func WantsTTY(cmd string) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	base, args := filepath.Base(fields[0]), fields[1:]
+	base, args := programName(fields[0]), fields[1:]
 	sub := ""
 	if len(args) > 0 {
 		sub = args[0]
@@ -516,6 +459,14 @@ func WantsTTY(cmd string) bool {
 		return (sub == "apply" || sub == "destroy") && !has("-auto-approve", "--auto-approve")
 	case base == "git":
 		return gitWantsTTY(args)
+	case runtime.GOOS == "windows" && (base == "cmd" || base == "powershell" || base == "pwsh" || base == "py"):
+		for _, opt := range args {
+			switch strings.ToLower(opt) {
+			case "/c", "/?", "-c", "-command", "-file", "-f", "-encodedcommand", "-version", "--version", "-h", "-m":
+				return false
+			}
+		}
+		return len(args) == 0 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[0], "/")
 	case !repls[base]:
 		return false
 	}
@@ -560,7 +511,7 @@ func IsInteractive(cmd string) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	base := filepath.Base(fields[0])
+	base := programName(fields[0])
 	if interactiveBinaries[base] {
 		return true
 	}
@@ -584,21 +535,6 @@ func IsInteractive(cmd string) bool {
 	return interactive && tty
 }
 
-func runInteractiveTTY(c *exec.Cmd) Result {
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// Keep the child in the terminal foreground group and let it handle
-	// Ctrl+C natively. Notify avoids inheriting SIG_IGN across exec.
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
-	defer signal.Stop(interrupts)
-	err := c.Run()
-	if err != nil && c.ProcessState == nil {
-		return failure(c.Dir, 127, err)
-	}
-	code := exitCodeFromErr(err)
-	return Result{ExitCode: code, NewCWD: c.Dir, Canceled: code == 130}
-}
-
 func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Result {
 	if ctx.Err() != nil {
 		return interrupted(c.Dir, ctx.Err())
@@ -606,19 +542,22 @@ func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Res
 	out, errOut := &boundedBuffer{max: maxCaptureBytes}, &boundedBuffer{max: maxCaptureBytes}
 	c.Stdout = io.MultiWriter(stdout, out)
 	c.Stderr = io.MultiWriter(stderr, errOut)
-	// A background group reading the terminal would stop on SIGTTIN; a new
-	// session reads it freely and keeps the same -pgid teardown below.
-	if c.Stdin == os.Stdin {
-		prepareSession(c)
-	} else {
-		prepareProcessGroup(c)
+	res := runGroup(ctx, c, stderr)
+	if res.Stderr == "" {
+		res.Stdout, res.Stderr = out.String(), errOut.String()
 	}
+	return res
+}
+
+func runGroup(ctx context.Context, c *exec.Cmd, stderr io.Writer) Result {
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	if err := c.Start(); err != nil {
+	stop, closeGroup, err := startGroup(c)
+	if err != nil {
 		return failureTo(stderr, c.Dir, 127, err)
 	}
+	defer closeGroup()
 	done := make(chan int, 1)
 	go func() { done <- exitCodeFromErr(c.Wait()) }()
 	res := Result{NewCWD: c.Dir}
@@ -628,13 +567,12 @@ func runCaptured(ctx context.Context, c *exec.Cmd, stdout, stderr io.Writer) Res
 		res.Canceled = code == 130
 	case <-interrupts:
 		res = interrupted(c.Dir, context.Canceled)
-		terminateProcessGroup(c.Process.Pid)
+		stop()
 		<-done // Always reap. The interrupt determines the reported status.
 	case <-ctx.Done():
 		res = interrupted(c.Dir, ctx.Err())
-		terminateProcessGroup(c.Process.Pid)
+		stop()
 		<-done
 	}
-	res.Stdout, res.Stderr = out.String(), errOut.String()
 	return res
 }

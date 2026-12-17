@@ -9,7 +9,8 @@ it guarantees, what it does not, and how to report a problem.
 
 | Version | Supported |
 | :--- | :--- |
-| `v0.4.0` | Current release |
+| `v0.5.0` | Current release |
+| `v0.4.0` | Yes |
 | `v0.2.x` | Yes |
 | `< v0.2` | No (please upgrade) |
 

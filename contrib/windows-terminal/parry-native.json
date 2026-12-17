@@ -1,0 +1,10 @@
+{
+  "profiles": [
+    {
+      "guid": "{90710fa0-25f5-4edf-97d5-013ac339be87}",
+      "name": "parry (native)",
+      "commandline": "parry.exe",
+      "startingDirectory": "%USERPROFILE%"
+    }
+  ]
+}

@@ -29,6 +29,9 @@ func openAuditFile(path string) (*os.File, error) {
 	if err == nil && (!info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1) {
 		err = errors.New("audit log must be a private regular file")
 	}
+	if err == nil {
+		err = f.Chmod(0o600)
+	}
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
@@ -39,4 +42,19 @@ func openAuditFile(path string) (*os.File, error) {
 // blocking on a substituted FIFO.
 func openAuditRead(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
+
+func secureDirectory(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("audit directory must be a real directory")
+	}
+
+	return os.Chmod(dir, 0700)
 }

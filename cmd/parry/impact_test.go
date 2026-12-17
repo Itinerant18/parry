@@ -21,6 +21,7 @@ func TestStandalonePreview(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("PARRY_PROVIDER", "unavailable")
 	var out bytes.Buffer

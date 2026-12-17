@@ -9,9 +9,6 @@ local Ollama, or **0** for shell commands, safety checks and `??` explanations
 offline. You can also start typing commands immediately. No Ollama installation
 or model download is required.
 
-The setup menu is in the [current source build](docs/GETTING_STARTED.md#install-with-go).
-The v0.4.0 archive predates this feature.
-
 ## v0.4.0 measurements
 
 Linux amd64 on WSL2 Ubuntu 24.04, Intel Core i5-13450HX. The CLI and daemon
@@ -34,13 +31,13 @@ Startup uses piped input with OS caches intact. It excludes model loading.
 
 ## Install
 
-[Download v0.4.0 and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/tag/v0.4.0) or follow the guide for your system.
+[Download v0.5.0 and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) or follow the guide for your system.
 
 | Platform | Start here |
 | --- | --- |
 | macOS, Apple Silicon or Intel | [Verify and install the archive](docs/GETTING_STARTED.md#macos) or use [Go](docs/GETTING_STARTED.md#install-with-go). Parry probes the built-in `sandbox-exec`. |
 | Linux, amd64 or arm64 | [Install the archive and Bubblewrap](docs/GETTING_STARTED.md#linux) or use [Go](docs/GETTING_STARTED.md#install-with-go). |
-| Windows 10 or 11 | [Install Ubuntu under WSL2 and add the Windows Terminal profile](docs/GETTING_STARTED.md#windows-terminal-desktop-setup). |
+| Windows 10 or 11, x64 or ARM64 | [Build the native CLI](docs/GETTING_STARTED.md#native-windows) or [use Ubuntu in WSL2](docs/GETTING_STARTED.md#ubuntu-in-wsl2). |
 
 After [installation](docs/GETTING_STARTED.md#install), try a local preview. The quoted command does not run.
 
@@ -50,12 +47,24 @@ parry preview --json 'touch report.txt'
 
 ### Windows Terminal desktop setup
 
-With `parry` on the Ubuntu login PATH, run this in Windows PowerShell from the
-repository root. Restart Terminal and select **parry** from the dropdown.
+Build the native CLI from this checkout in PowerShell with Go 1.25 or newer.
+The v0.5.0 downloads predate native Windows support.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\contrib\windows-terminal\install.ps1
+$env:CGO_ENABLED = '0'
+go build -trimpath -ldflags="-s -w" -o parry.exe ./cmd/parry
+.\parry.exe init
+.\parry.exe
 ```
+
+Run `parry.exe` directly in CMD or PowerShell. For a Windows Terminal profile,
+run `.\contrib\windows-terminal\install.ps1 -Native -Executable .\parry.exe`.
+Omit both arguments for the existing WSL2 profile. [See the setup guide](docs/GETTING_STARTED.md#windows-terminal-desktop-setup).
+
+Native Windows uses PowerShell with a CMD fallback. The AST gate enforces
+`:ro`. Windows has no kernel read-only sandbox, so `--auto-read` stays off
+and guarded read-only execution is blocked. Use WSL2 for sandboxed execution,
+persistent `--pty` sessions or the Unix daemon.
 
 ## AI provider setup
 

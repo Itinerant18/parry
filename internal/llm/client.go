@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"syscall"
+
 	"time"
 )
 
@@ -244,7 +244,7 @@ func (t transport) send(ctx context.Context, path string, payload any, out any) 
 		// networking accepts closed loopback ports on the Windows side, then
 		// resets them instead of refusing).
 		var dialErr *net.OpError
-		localDown := errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &dialErr) && dialErr.Op == "dial")
+		localDown := connectionLost(err) || (errors.As(err, &dialErr) && dialErr.Op == "dial")
 		switch {
 		case localDown && t.Provider == "ollama":
 			if t.BaseURL == "http://127.0.0.1:11434" {

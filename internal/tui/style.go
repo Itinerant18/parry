@@ -129,7 +129,7 @@ func Sanitize(s string) string {
 }
 
 // Interactive reports whether both stdin and stdout are terminals and the
-// terminal can take raw-mode programs. ModeCharDevice keeps us on stdlib.
+// terminal can take raw-mode programs.
 func Interactive() bool {
 	return isTerminal(os.Stdin) && isTerminal(os.Stdout) && os.Getenv("TERM") != "dumb"
 }
@@ -142,18 +142,6 @@ func InputTerminal() bool { return isTerminal(os.Stdin) }
 func Animated() bool {
 	_, noColor := os.LookupEnv("NO_COLOR")
 	return Interactive() && !noColor
-}
-
-// ponytail: char device minus /dev/null, which is a char device too and is
-// the usual way to run non-interactively. Other non-tty char devices
-// (/dev/zero) would still pass; a TCGETS ioctl per OS fixes that if needed.
-func isTerminal(f *os.File) bool {
-	st, err := f.Stat()
-	if err != nil || st.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	null, err := os.Stat(os.DevNull)
-	return err != nil || !os.SameFile(st, null)
 }
 
 // DrainInput discards unread terminal input (see drainInput).

@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -145,6 +146,9 @@ func TestComplete(t *testing.T) {
 func TestCompleteNeverInsertsControlChars(t *testing.T) {
 	dir := t.TempDir()
 	for _, n := range []string{"a\nmake", "a\x1b[2Jx", "abc"} {
+		if runtime.GOOS == "windows" && n != "abc" {
+			continue
+		} // Windows forbids control bytes in filenames.
 		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}

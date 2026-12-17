@@ -3,6 +3,7 @@ package router
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -96,6 +97,9 @@ func TestRoutingPrecedenceAndPayload(t *testing.T) {
 func TestShellNeverMisroutes(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"go", "ls", "git", "head", "grep", "sleep", "make"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}

@@ -1,10 +1,22 @@
 # Project Memory & Decision Log: `parry`
 
-**Last Updated:** December 16, 2026
+**Last Updated:** December 17, 2026
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active phase** — [v0.4.0](https://github.com/Itinerant18/parry/releases/tag/v0.4.0) shipped at `08c29ef`. Windows Terminal setup follows on `master`. The Rust GUI remains paused at Stage 6C-2. The Homebrew tap and earlier Stage 1 timing check remain open.
+**Active phase** — [v0.5.0](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) shipped at `e806a37` with `parry init`, `:setup` and the Windows Terminal profile. The Rust GUI remains paused at Stage 6C-2. The Homebrew tap and earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
+
+## December 17, 2026 · Native Windows CLI pending review
+
+- The checkout builds `parry.exe` for Windows amd64 and arm64 with CGO disabled. The existing `x/sys` module is now a direct dependency. The v0.5.0 release remains unchanged.
+- Parry selects a usable `pwsh.exe`, Windows PowerShell, then CMD. The session owns directory history and the stack. Console apps inherit the terminal. Fresh processes start suspended, join a kill-on-close Job Object, then resume. Console interrupt delivery is restored even when a launcher disabled it.
+- Windows loads settings and credentials from `%APPDATA%\parry` unless an absolute `XDG_CONFIG_HOME` overrides the base. Audit records live in `%USERPROFILE%\.parry\audit.jsonl`. Handle checks cover ownership, ACLs, reparse points and link counts. Setup keeps keys in a separate plaintext credentials file.
+- The Windows shell gate checks native aliases and escalates ambiguous expressions. Preview and approval bind literal filesystem targets, directory and file identity, shell, environment and user. Recursive or dynamic effects may be unknown. Ordinary `:ro` is AST-only. Guarded read-only execution, automatic reads and discovery require a kernel sandbox and remain disabled on Windows. Persistent PTY and `parryd` remain Unix-only.
+- The independent Windows Terminal profile uses `install.ps1 -Native`. The default installer still selects Ubuntu in WSL2. A local GoReleaser snapshot produced two Windows ZIPs with the CLI and four Unix tarballs with both binaries.
+- Native amd64 checks covered the Go suite, stripped build (9,114,112 bytes), version, JSON preview, approval before directory creation, CMD handoff, Ctrl+C with a live descendant, and timeout cleanup. The console tests used isolated temporary profiles. No release or profile was installed for the user.
+- The first hosted Windows test run exposed a mismatch between the process account and the default file owner. Creation now supplies the account SID and protected ACL for private directories, temporary settings and credential files, and the audit log. Existing files still have to pass the same ownership checks.
+- WSL2 Ubuntu passed the race suite, 25/25 offline cases, lint, vulnerability scan, GoReleaser validation, actionlint and six stripped CLI builds (8,192,162–9,145,344 bytes). Windows arm64 and macOS were cross-built only.
+- In a 30-launch Windows sample with an existing console, median time to the piped prompt was 11.1 ms normally and 12.2 ms guarded. Median idle working set was about 14.6 MiB. Some launches exceeded 15 ms. Creating a separate hidden console was slower. Windows routing for five common commands measured 62–91 ns per call.
 
 ## 1. Locked Architectural Decisions (Do Not Re-Litigate)
 
@@ -173,6 +185,10 @@
       - `GOOS=darwin` builds.
     - **One-word typos:** In `[RW]`, `gti` and `cd..` exit 127 at once with no planner call. In `:ro` and `:plan`, `gti` shows an `UNKNOWN_ESCALATED` `[BLOCKED]` card. Two-word typos (`gti status`) still go to AI as specified, and wait on the planner.
     - **Performance:** Startup is at parity with HEAD. tmux first prompt was 26.5 ms vs 28.8 ms, and interleaved piped medians were 9.5 vs 8.9 ms on `/mnt/c`. On ext4 they were 21.1 vs 21.1 ms. `--version` takes 2.0 ms and idle RSS is 12.9 MB. Both tmux figures include tmux polling overhead.
+
+### v0.5.0 release
+
+On December 17, 2026, the annotated [v0.5.0 tag](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) at `e806a37` triggered [GoReleaser](https://github.com/Itinerant18/parry/actions/runs/50032019204). All four downloaded archives matched [checksums.txt](https://github.com/Itinerant18/parry/releases/download/v0.5.0/checksums.txt) and the Linux amd64 CLI printed `parry 0.5.0` under WSL2. The release adds `parry init` and `:setup`. A live `:setup` against a real cloud API has not been recorded yet.
 
 ### v0.4.0 release and Windows Terminal
 

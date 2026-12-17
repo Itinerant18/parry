@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -73,10 +74,17 @@ var (
 var providers = []string{"none", "ollama", "llamacpp", "openai", "gemini", "anthropic"}
 
 // UserPath returns $XDG_CONFIG_HOME/parry/config.yaml, else
-// ~/.config/parry/config.yaml.
+// %APPDATA% on Windows or ~/.config on Unix, under parry/config.yaml.
 func UserPath() string {
 	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
 		return filepath.Join(x, "parry", "config.yaml")
+	}
+	if runtime.GOOS == "windows" {
+		dir, err := os.UserConfigDir()
+		if err != nil || !filepath.IsAbs(dir) {
+			return ""
+		}
+		return filepath.Join(dir, "parry", "config.yaml")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

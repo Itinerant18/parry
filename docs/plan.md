@@ -5,6 +5,15 @@
 **Companion Specs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md`  
 **Target Stack:** Go 1.23+ (`mvdan.cc/sh/v3` + Bubble Tea + `creack/pty` + `llama.cpp` / Ollama)
 
+## Native Windows CLI · December 17, 2026
+
+- [x] Build the CLI for Windows amd64 and arm64 with the existing Go modules.
+- [x] Add native shell selection, console handoff, Job Object cleanup and a session directory stack.
+- [x] Check Windows ACLs, bind approval to file identity and preview literal targets.
+- [x] Route Windows PATH names and use the active shell in model requests.
+- [x] Add native Windows CI, CLI ZIPs and an independent Windows Terminal profile.
+- [ ] Review before release. Keep the daemon, persistent PTY and kernel sandbox on Unix.
+
 ## 1. Execution Rules & Definition of Done
 
 Every stage below is ordered **safety-first, LLM-second, TUI-third, GUI-last** so each layer is independently verifiable before adding complexity.
@@ -239,6 +248,11 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 - [ ] Repeat measurements on other filesystems and exercise interactive approvals on native macOS and over SSH.
 - [x] Add [local blast-radius estimates](guard.md#blast-radius-preview), bind derived copy and move destinations, escalate broad or unknown writes and validate Docker discovery before selection.
 - [ ] Verify live remote resource identity and recursive tree changes before claiming comprehensive impact counts.
+
+### v0.5.0 release
+
+- [x] Publish [v0.5.0](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) at `e806a37`. Verify the [release workflow](https://github.com/Itinerant18/parry/actions/runs/50032019204), four archives against `checksums.txt` and `parry 0.5.0` under WSL2.
+- [ ] Record a live `:setup` connection test against a real cloud API.
 
 ### v0.4.0 release and Windows Terminal setup
 

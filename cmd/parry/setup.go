@@ -97,7 +97,9 @@ func (s *session) setupProvider() error {
 // repository settings nor text entered at a prompt can supply a target.
 func openSignup(url string) error {
 	name, args := "xdg-open", []string{url}
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" {
+		name, args = "cmd.exe", []string{"/d", "/c", "start", url}
+	} else if runtime.GOOS == "darwin" {
 		name = "open"
 	} else if os.Getenv("WSL_DISTRO_NAME") != "" || os.Getenv("WSL_INTEROP") != "" {
 		if path, err := exec.LookPath("cmd.exe"); err == nil {
@@ -192,9 +194,10 @@ func (s *session) connectPreset(p llm.Preset, u config.User, local bool) error {
 				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
 				// No real cwd, tools, history, shell path or terminal output.
-				env := llm.EnvContext{OS: "linux", Coreutils: "GNU", SessionMode: "PLAN"}
-				if runtime.GOOS == "darwin" {
-					env.OS, env.Coreutils = "macos", "BSD"
+				env := llm.PlatformContext()
+				env.SessionMode = "PLAN"
+				if runtime.GOOS != "windows" {
+					env.Shell = ""
 				}
 				_, err := client.PlanCommand(ctx, "show current directory", env)
 				return err // never display or execute the proposal

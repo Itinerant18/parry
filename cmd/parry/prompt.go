@@ -23,7 +23,8 @@ func (s *session) promptParts() (string, string) {
 	if s.planOnly {
 		mode = "PLAN"
 	}
-	head := tui.Pill(mode) + " " + tui.Bold(shortPath(s.cwd, os.Getenv("HOME")))
+	home, _ := os.UserHomeDir()
+	head := tui.Pill(mode) + " " + tui.Bold(shortPath(s.cwd, home))
 	branch := ""
 	if s.gitPending != nil {
 		// Never hold the first prompt for the startup lookup (~7 ms on
@@ -99,6 +100,12 @@ func (s *session) recallHistory() []string {
 // shortPath abbreviates home to ~ and every directory but the last to its
 // first letter once the path has more than three parts: ~/w/s/parry.
 func shortPath(p, home string) string {
+	if filepath.Separator == '\\' && strings.Contains(p, "\\") {
+		if home != "" && (strings.EqualFold(p, home) || strings.HasPrefix(strings.ToLower(p), strings.ToLower(home)+"\\")) {
+			return "~" + p[len(home):]
+		}
+		return p
+	}
 	if home != "" && (p == home || strings.HasPrefix(p, home+"/")) {
 		p = "~" + p[len(home):]
 	}

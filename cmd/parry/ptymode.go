@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 
 	"github.com/Itinerant18/parry/internal/exec"
@@ -12,6 +13,10 @@ import (
 // setPTY toggles Path C. The shell itself starts lazily on the first raw
 // command, so enabling it costs nothing at startup.
 func (s *session) setPTY(on bool) {
+	if on && runtime.GOOS == "windows" {
+		fmt.Println(tui.Warn("Persistent PTY mode is unavailable on Windows. Commands run in fresh processes."))
+		return
+	}
 	if s.ptyShell != nil {
 		s.ptyShell.Close()
 		s.ptyShell = nil
@@ -25,6 +30,9 @@ func (s *session) setPTY(on bool) {
 
 func (s *session) togglePTY() {
 	s.setPTY(!s.ptyMode)
+	if runtime.GOOS == "windows" {
+		return
+	}
 	if s.ptyMode {
 		fmt.Println(tui.Warn("PTY shell ON.") + " Raw [RW] commands share one persistent bash (env, aliases, cwd persist; stdin is /dev/null)." +
 			" It cannot answer prompts: anything typed while a command runs is discarded (and echoes locally)." +
