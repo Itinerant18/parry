@@ -18,6 +18,7 @@ import (
 
 type Config struct {
 	Provider, BaseURL, Model, APIKey string
+	APIKeyEnv                        string
 	LocalOnly                        bool
 }
 
@@ -61,30 +62,25 @@ func (cfg Config) WithDefaults() Config {
 	default:
 		if d, ok := cloudDefaults[cfg.Provider]; ok {
 			if cfg.BaseURL == "" {
-				cfg.BaseURL = d.base
+				cfg.BaseURL = d.BaseURL
 			}
 			if cfg.Model == "" {
-				cfg.Model = d.model
+				cfg.Model = d.Model
 			}
 			if cfg.APIKey == "" {
 				cfg.APIKey = os.Getenv("PARRY_API_KEY")
 			}
 			// A vendor key is only ever sent to that vendor's own endpoint,
 			// never to a custom --api-base.
-			if cfg.APIKey == "" && cfg.BaseURL == d.base {
-				cfg.APIKey = os.Getenv(d.keyEnv)
+			if cfg.APIKey == "" && cfg.APIKeyEnv == "" && cfg.BaseURL == d.BaseURL {
+				cfg.APIKey = os.Getenv(d.KeyEnv)
+				if cfg.APIKey != "" {
+					cfg.APIKeyEnv = d.KeyEnv
+				}
 			}
 		}
 	}
 	return cfg
-}
-
-// cloudDefaults holds the official endpoint, default model and vendor key
-// variable for each cloud provider.
-var cloudDefaults = map[string]struct{ base, model, keyEnv string }{
-	"openai":    {"https://api.openai.com/v1", "gpt-4o-mini", "OPENAI_API_KEY"},
-	"gemini":    {"https://generativelanguage.googleapis.com/v1beta", "gemini-3.8-flash", "GEMINI_API_KEY"},
-	"anthropic": {"https://api.anthropic.com/v1", "claude-haiku-5-5", "ANTHROPIC_API_KEY"},
 }
 
 // Providers lists the supported connector names.
@@ -115,12 +111,20 @@ var errPreview = errors.New("planner request captured")
 
 func newConnector(cfg Config, preview *json.RawMessage) (Connector, error) {
 	cfg = cfg.WithDefaults()
+	if err := cfg.CheckKeyEndpoint(); err != nil {
+		return nil, err
+	}
 	d, cloud := cloudDefaults[cfg.Provider]
 	if !cloud && cfg.Provider != "ollama" && cfg.Provider != "llamacpp" {
 		return nil, errors.New("unsupported provider, choose " + Providers)
 	}
-	if preview == nil && cloud && cfg.Provider != "openai" && cfg.APIKey == "" && cfg.BaseURL == d.base {
-		return nil, fmt.Errorf("%s needs an API key: set PARRY_API_KEY or %s", cfg.Provider, d.keyEnv)
+	if preview == nil && cloud && cfg.APIKey == "" {
+		if cfg.APIKeyEnv != "" {
+			return nil, fmt.Errorf("set %s or run parry init to save an API key", cfg.APIKeyEnv)
+		}
+		if cfg.Provider != "openai" && cfg.BaseURL == d.BaseURL {
+			return nil, fmt.Errorf("%s needs an API key: set PARRY_API_KEY or %s", cfg.Provider, d.KeyEnv)
+		}
 	}
 	u, err := url.Parse(cfg.BaseURL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -181,6 +185,14 @@ func (t transport) Name() string { return t.Provider }
 
 const maxResponseBytes = 1 << 20
 
+// httpStatus never includes the response body: it may echo the request.
+type httpStatus struct {
+	provider string
+	code     int
+}
+
+func (e httpStatus) Error() string { return fmt.Sprintf("%s HTTP %d", e.provider, e.code) }
+
 func (t transport) send(ctx context.Context, path string, payload any, out any) error {
 	method := http.MethodGet
 	var body io.Reader
@@ -235,6 +247,9 @@ func (t transport) send(ctx context.Context, path string, payload any, out any) 
 		localDown := errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || (errors.As(err, &dialErr) && dialErr.Op == "dial")
 		switch {
 		case localDown && t.Provider == "ollama":
+			if t.BaseURL == "http://127.0.0.1:11434" {
+				return errors.New("local Ollama unreachable. Run :setup or parry init for a 0-GB cloud API, start 'ollama serve' for local AI, set --api-base, or use ! before a raw shell command")
+			}
 			return errors.New("local Ollama unreachable. Run 'ollama serve' or set --api-base")
 		case localDown && t.Provider == "llamacpp":
 			return errors.New("local llama-server unreachable. Run 'llama-server -m <model.gguf>' or set --api-base")
@@ -249,7 +264,7 @@ func (t transport) send(ctx context.Context, path string, payload any, out any) 
 		return fmt.Errorf("failed to read %s response", t.Provider)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%s HTTP %d", t.Provider, resp.StatusCode)
+		return httpStatus{t.Provider, resp.StatusCode}
 	}
 	if len(data) > maxResponseBytes {
 		return errors.New("LLM response too large")

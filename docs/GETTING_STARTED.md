@@ -3,6 +3,10 @@
 Type a command or ask a question in the same terminal. Review what the model proposes before it runs.
 Start with `--guard` if you want the same review for writes you type yourself.
 
+**Fastest start with the current source build** — run `parry init` in your shell
+or `:setup` inside Parry. [Pick a provider](#ai-provider-setup) or choose **0**
+to stay offline. Shell commands work immediately, even if you skip setup.
+
 This guide covers the [v0.4.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.4.0)
 and the Windows Terminal profile added in [`0e399e4`](https://github.com/Itinerant18/parry/commit/0e399e4e0b4931849fb2721e18befad9ea04c32a).
 See the [measured results](../README.md#v040-measurements).
@@ -76,6 +80,18 @@ Expect `OK` and `parry 0.4.0`. Continue with [the first launch](#first-launch).
 
 ### Install with Go
 
+For `parry init` and `:setup`, build the current checkout from its repository
+root. The v0.4.0 archive predates the menu. Use Go 1.25 or newer.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$HOME/.local/bin/parry" ./cmd/parry
+export PATH="$HOME/.local/bin:$PATH"
+parry init
+```
+
+For a **tagged release** instead, use the following instructions.
+
 With [Go](https://go.dev/doc/install) 1.25.0 or newer, install the CLI on Linux or macOS.
 `@latest` follows new releases. Substitute `@v0.4.0` to pin this version.
 
@@ -104,7 +120,7 @@ export PATH="$HOME/.local/bin:$PATH"
 command -v parry
 parry --version
 parry preview --json 'touch report.txt'
-parry --guard --local-only
+parry --guard
 ```
 
 The preview should include `"executed":false`. In Parry, try `! pwd` and then
@@ -180,8 +196,46 @@ Bash on Ubuntu. Skip it if a new login shell already finds Parry.
 
 ## AI provider setup
 
-Choose one provider. Examples assume a fresh configuration. [Settings](#configuration)
-resolve independently, so an existing model or endpoint can carry over when you switch providers.
+Run `parry init` before launching Parry, or enter `:setup` at the Parry prompt.
+The same menu works in both places. You can switch providers in a running
+session. Existing safety settings and project policy stay in effect.
+
+| Choice | Service | Preset model | Key variable |
+| --- | --- | --- | --- |
+| 1 | [Gemini](https://aistudio.google.com/apikey) | `gemini-3.8-flash` | `GEMINI_API_KEY` |
+| 2 | [OpenRouter](https://openrouter.ai/keys) | [`openai/gpt-oss-20b`](https://openrouter.ai/openai/gpt-oss-20b) | `OPENROUTER_API_KEY` |
+| 3 | [OpenAI / ChatGPT](https://platform.openai.com/api-keys) | `gpt-4o-mini` | `OPENAI_API_KEY` |
+| 4 | [Anthropic / Claude](https://console.anthropic.com/settings/keys) | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+| 5 | [DeepSeek](https://platform.deepseek.com/api_keys) | `deepseek-chat` | `DEEPSEEK_API_KEY` |
+| 6 | [Qwen / DashScope](https://dashscope.console.aliyun.com/apiKey) | `qwen-turbo` | `DASHSCOPE_API_KEY` |
+| 7 | [NVIDIA NIM](https://build.nvidia.com/) | [`nvidia/nemotron-3.5-lightning-30b-a3b`](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b) | `NVIDIA_API_KEY` |
+| 8 | [Kimi / Moonshot](https://platform.moonshot.ai/console/api-keys) | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` |
+| 9 | Local Ollama | `qwen2.5-coder:7b` at `http://localhost:11434` | None |
+| 0 | Shell and safety only | `provider: none` | None |
+
+1. Choose a number. **0** saves your preference without making any requests.
+   Shell commands, safety checks and `??` work offline. Use `parry --guard` for
+   mandatory approval of raw writes. **9** requires a running [Ollama](#ollama) server.
+2. For a cloud service, follow the displayed link or type `o` and press Enter
+   to open it. Paste the API key at the masked prompt. Press Enter alone to
+   use an exported or previously saved key. Never paste keys at the shell prompt.
+3. Parry asks the selected provider to plan “show current directory” once
+   with a 10-second timeout. The test omits your actual directory, history
+   and terminal output. It never runs the proposed command. A successful test
+   saves the settings. On failure, press `r` to retry, `k` to replace a key,
+   or Enter to cancel and keep your previous setup.
+
+Cloud use requires no local model download. Check API billing, quotas, model
+availability and structured output support for your account. The sample request
+can incur charges. [Kimi lists its older small models as deprecated](https://platform.kimi.ai/docs/models),
+so its preset uses the high-speed K3.1 Pro model. `--local-only` or
+`local_only: true` limits the menu to **9** and **0**.
+
+### Manual provider settings
+
+Choose one provider. Examples assume a fresh configuration. Selecting a different
+connector drops the saved model and URL. Explicit model and endpoint overrides
+still apply. Use `:setup` to switch between services that share the OpenAI connector.
 
 ### Ollama
 
@@ -247,7 +301,7 @@ local_only: true
 
 ### Cloud providers
 
-Cloud access is opt-in. These are the [defaults in this version](../internal/llm/client.go).
+Cloud access is opt-in. These are the [connector defaults](../internal/llm/client.go).
 Check model availability for your account. Use `--model` to select another supported model.
 
 | `--provider` | Default model | Default API base | Credential variable |
@@ -303,6 +357,7 @@ Child commands and local servers can still use the network.
 
 Start `parry --guard --local-only` from a regular shell. Then enter these lines
 one at a time **at the Parry prompt**. The first four work without a model.
+Use `parry --guard` for a configured cloud provider.
 
 ```text
 ! pwd
@@ -346,6 +401,7 @@ an eligible binary. Unavailable documentation leaves flags unverified.
 
 | Command | Effect |
 | --- | --- |
+| `:setup` | Connect a provider or switch off AI immediately. |
 | `:ro` or `:readonly` | Resume read-only mode. Mutations and unknown commands are blocked. |
 | `:rw` or `:readwrite` | Resume read/write mode. Guarded sessions require a terminal to switch. |
 | `:plan` | Show proposals without launching them. `:ro` or `:rw` exits plan mode. |
@@ -410,7 +466,18 @@ See [guard behavior and limits](guard.md).
 
 The default location is `~/.config/parry/config.yaml`. An absolute
 `XDG_CONFIG_HOME` moves it to `$XDG_CONFIG_HOME/parry/config.yaml`.
-Prepare the file from a regular shell. These commands preserve existing contents.
+Setup writes the settings file with mode `0600` and stores pasted keys separately
+in `credentials` beside it. This is a plaintext file protected by OS permissions.
+Parry requires a user-owned `0700` directory and user-owned `0600` credentials file.
+Keys never go into setup history, the audit log or YAML. The process environment
+takes priority over the saved key. Switching providers retains saved keys for
+later reuse. Delete the credentials file to forget all stored keys.
+
+Each preset key is pinned to its official HTTPS API base. Project settings
+cannot select it or redirect it. Setup uses the chosen preset immediately.
+Normal environment and flag overrides apply again on the next launch.
+
+To configure manually, prepare the file from a regular shell. These commands preserve existing contents.
 
 ```sh
 config_dir="$HOME/.config/parry"
@@ -428,9 +495,9 @@ you and cannot be group- or world-writable. Use `0600`. Never paste raw keys
 into YAML. The annotated example includes every supported user key.
 
 ```yaml
-provider: ollama                     # ollama, llamacpp, openai, gemini or anthropic
+provider: ollama                     # none, ollama, llamacpp, openai, gemini or anthropic
 model: qwen2.5-coder:7b              # Omit to follow the selected provider's default
-api_base: http://127.0.0.1:11434     # Omit to follow the provider's default base
+base_url: http://127.0.0.1:11434     # Older api_base spelling is also accepted
 api_key_env: ""                      # Variable name only, e.g. OPENAI_API_KEY
 local_only: false                    # true restricts model transport to loopback
 timeout: 30                          # Seconds for generated commands, 0 uses 30, maximum 3600
@@ -442,7 +509,7 @@ policy:
   protected_paths: []                # Example: ["/srv/production"]
 ```
 
-When switching providers, remove the old `model` and `api_base` together or set
+When switching providers manually, remove the old `model` and `base_url` together or set
 both for the new provider. Adding a tool to your own `read_only_tools` trusts
 its behavior across arguments. Built-in rules and restricted runner names
 cannot be reclassified. Protected paths escalate matching output redirections
@@ -488,7 +555,7 @@ can override YAML with `=false`. A configured `local_only: true` remains enforce
 | `-p` and `--json` | Off | Submit one nonempty request in machine mode. |
 | `--version`, `--help` | — | Print the version or flag list and exit. |
 
-[Provider keys](#cloud-providers) use environment variables. There is no CLI
+[Provider keys](#cloud-providers) use environment variables or private storage. There is no CLI
 key flag. Parry also uses `HOME` for user files, `PATH` for command lookup,
 and `SHELL` for ordinary subprocesses with a `/bin/sh` fallback. Set `NO_COLOR=1`
 to disable colors. `TERM=dumb` or redirected input or output selects line mode.
@@ -579,6 +646,9 @@ spawned daemon running.
 ## Troubleshooting
 
 ### Why is Ollama unreachable?
+
+You can skip Ollama entirely. Use `:setup` or `parry init` for a cloud API or
+choose **0** for offline use. Prefix a raw shell command with `!`.
 
 Run `ollama list` in the same environment as Parry. If the server is down,
 start the app or leave `ollama serve` running in a separate terminal.

@@ -134,6 +134,10 @@ func Interactive() bool {
 	return isTerminal(os.Stdin) && isTerminal(os.Stdout) && os.Getenv("TERM") != "dumb"
 }
 
+// InputTerminal also detects a terminal where Interactive is false, e.g.
+// redirected output. Never use an echoing scanner for a secret there.
+func InputTerminal() bool { return isTerminal(os.Stdin) }
+
 // Animated additionally requires color, matching DESIGN §7.
 func Animated() bool {
 	_, noColor := os.LookupEnv("NO_COLOR")

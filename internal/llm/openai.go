@@ -2,7 +2,9 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 )
 
 type openAI struct{ transport }
@@ -38,7 +40,26 @@ func (o openAI) complete(ctx context.Context, messages []message, name string, f
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if err := o.send(ctx, "/chat/completions", payload, &resp); err != nil {
+	err := o.send(ctx, "/chat/completions", payload, &resp)
+	// Constrained decoding first. Some compatible hosts (DeepSeek, DashScope,
+	// Moonshot, NVIDIA) reject json_schema with HTTP 400 but support
+	// json_object. Retry once in JSON mode with the schema in the system
+	// prompt. SECURITY TRADE-OFF: decoding is then unconstrained, so the
+	// reply relies on connector.request's local closed-schema check, which
+	// already runs for every provider. Never for OpenAI itself or llama-server.
+	var status httpStatus
+	if errors.As(err, &status) && status.code == 400 && o.Provider == "openai" && o.BaseURL != cloudDefaults["openai"].BaseURL {
+		spec, jerr := json.Marshal(format)
+		if jerr != nil || len(messages) == 0 || messages[0].Role != "system" {
+			return "", err
+		}
+		fallback := slices.Clone(messages)
+		fallback[0].Content += "\nRespond with only one JSON object that matches this JSON Schema exactly:\n" + string(spec)
+		payload["messages"] = fallback
+		payload["response_format"] = map[string]any{"type": "json_object"}
+		err = o.send(ctx, "/chat/completions", payload, &resp)
+	}
+	if err != nil {
 		return "", err
 	}
 	if resp.Error != nil || len(resp.Choices) == 0 {
