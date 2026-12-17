@@ -77,8 +77,9 @@ and checks just that archive before installing both binaries. macOS can use
 )
 ```
 
-Expect `OK` and `parry 0.5.0`. To upgrade, run the same block again and
-reopen any open Parry tabs. Continue with [the first launch](#first-launch).
+Expect `OK` and `parry 0.5.0`. To upgrade, stop any running `parryd`, run the
+same block again, then restart `parryd` and reopen any open Parry tabs. Continue
+with [the first launch](#first-launch).
 
 ### Install with Go
 
