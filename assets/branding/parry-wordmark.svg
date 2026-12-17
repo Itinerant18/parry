@@ -1,22 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 256" role="img" aria-labelledby="title desc">
   <title id="title">Parry</title>
-  <desc id="desc">Parry terminal assistant wordmark with a kinetic P monogram.</desc>
+  <desc id="desc">Parry wordmark with a terminal prompt symbol on a pure black background.</desc>
   <defs>
-    <linearGradient id="surface" x1="20" y1="10" x2="230" y2="246" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#202B45"/>
-      <stop offset="1" stop-color="#101522"/>
-    </linearGradient>
-    <linearGradient id="motion" x1="52" y1="56" x2="202" y2="206" gradientUnits="userSpaceOnUse">
+    <linearGradient id="prompt" x1="56" y1="78" x2="220" y2="178" gradientUnits="userSpaceOnUse">
       <stop stop-color="#A78BFA"/>
       <stop offset=".52" stop-color="#67E8F9"/>
       <stop offset="1" stop-color="#2DD4BF"/>
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="66" fill="url(#surface)"/>
-  <path d="m56 84 48 44-48 44" fill="none" stroke="url(#motion)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M118 180V82c0-15 11-26 26-26h22c33 0 52 18 52 46s-19 46-52 46h-39"
-        fill="none" stroke="#F4F7FB" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="m173 56 15-15" fill="none" stroke="#2DD4BF" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="196" cy="37" r="6" fill="#67E8F9"/>
-  <text x="292" y="164" fill="#F4F7FB" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="124" font-weight="750" letter-spacing="-5">Parry</text>
+  <rect width="960" height="256" fill="#000000"/>
+  <path d="m58 78 76 50-76 50" fill="none" stroke="url(#prompt)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M157 181h79" fill="none" stroke="url(#prompt)" stroke-width="19" stroke-linecap="round"/>
+  <text x="292" y="164" fill="#FFFFFF" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="124" font-weight="750" letter-spacing="-5">Parry</text>
 </svg>
