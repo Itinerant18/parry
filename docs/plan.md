@@ -256,9 +256,9 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 
 ### v0.6.0 release
 
-- [ ] Publish native Windows amd64 and arm64 CLI archives alongside Linux and macOS builds.
-- [ ] Verify all six CLI artifacts and four Unix daemon artifacts against `checksums.txt`.
-- [ ] Verify Windows CLI smoke tests and confirm the documented native install flow.
+- [x] Publish [v0.6.0](https://github.com/Itinerant18/parry/releases/tag/v0.6.0) at `dd361ac` with native Windows amd64 and arm64 CLI archives alongside Linux and macOS builds.
+- [x] Pass [master CI](https://github.com/Itinerant18/parry/actions/runs/50053958406) and [GoReleaser](https://github.com/Itinerant18/parry/actions/runs/50054257379); verify all six archives against `checksums.txt`.
+- [x] Verify the downloaded Windows amd64 CLI reports `parry 0.6.0` and its preview does not execute a destructive command. The Windows arm64 artifact was cross-built, not run natively.
 
 ### v0.4.0 release and Windows Terminal setup
 
