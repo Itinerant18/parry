@@ -25,15 +25,73 @@ func (a *analyzer) checkDynamicEnvAssign(arg string) {
 
 // Limit network and system inspections to known query forms. These
 // tools also accept configuration changes without a dedicated write flag.
-func (a *analyzer) classifyIP(args []string) {
-	for len(args) > 0 && slices.Contains([]string{"-4", "-6", "-br", "-brief", "-j", "-json", "-s", "-o", "-d", "-h"}, args[0]) {
-		args = args[1:]
+func (a *analyzer) classifyIP(args, lits []string, depth int) {
+	if len(args) != len(lits) {
+		a.escalate(RiskUnknownEscalated, "Unresolved ip arguments")
+		return
+	}
+	// Global options precede the object and command.
+	for len(args) > 0 {
+		arg := args[0]
+		if lits[0] == "" && arg != "''" && arg != "\"\"" {
+			a.escalate(RiskUnknownEscalated, "Dynamic ip option cannot be verified")
+			return
+		}
+		switch {
+		case slices.Contains([]string{"-4", "-6", "-br", "-brief", "-j", "-json", "-s", "-stats", "-o", "-oneline", "-d", "-details", "-h", "-human", "-c", "-color", "-rc", "-rcvbuf", "-t", "-timestamp", "-ts", "-tshort"}, arg):
+			args, lits = args[1:], lits[1:]
+			continue
+		case arg == "-n" || arg == "-netns" || arg == "--netns" || arg == "-f" || arg == "-family" || arg == "--family" || arg == "-l" || arg == "-loops" || arg == "--loops":
+			if len(args) < 2 {
+				a.escalate(RiskUnknownEscalated, "ip option is missing its value")
+				return
+			}
+			args, lits = args[2:], lits[2:]
+			continue
+		case strings.HasPrefix(arg, "-n") && len(arg) > 2:
+			args, lits = args[1:], lits[1:]
+			continue
+		case arg == "-b" || arg == "-batch" || arg == "--batch" || strings.HasPrefix(arg, "-batch") || strings.HasPrefix(arg, "--batch"):
+			a.escalate(RiskMutating, "ip batch mode can configure networking from a file")
+			return
+		case arg == "-force" || arg == "--force":
+			args, lits = args[1:], lits[1:]
+			continue
+		case strings.HasPrefix(arg, "-"):
+			a.escalate(RiskUnknownEscalated, "Unsupported ip option")
+			return
+		}
+		break
 	}
 	if len(args) == 0 {
 		return
 	}
+	if args[0] == "netns" || args[0] == "vrf" {
+		if len(args) >= 2 && (args[1] == "list" || args[1] == "show" || args[1] == "ls") {
+			for _, arg := range args[2:] {
+				if arg == "" || strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, "*?[{") {
+					a.escalate(RiskUnknownEscalated, "Unresolved ip query options")
+					return
+				}
+			}
+			return
+		}
+		if len(args) >= 3 && args[1] == "exec" {
+			if a.escalateCommandName(args[2]) {
+				return
+			}
+			if len(args) <= 3 {
+				a.escalate(RiskMutating, "ip exec without a command")
+				return
+			}
+			a.classifyCommandTokens(args[3:], lits[3:], depth+1)
+			return
+		}
+		a.escalate(RiskMutating, "ip may configure networking or start a process")
+		return
+	}
 	switch args[0] {
-	case "a", "addr", "address", "l", "link", "r", "route", "neigh", "rule":
+	case "a", "addr", "address", "l", "link", "r", "route", "neigh", "rule", "maddr", "maddress", "mroute", "mrule":
 		if len(args) == 1 || slices.Contains([]string{"show", "list", "get"}, args[1]) {
 			for _, arg := range args[1:] {
 				if arg == "" || strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, "*?[{") {
@@ -45,6 +103,14 @@ func (a *analyzer) classifyIP(args []string) {
 		}
 	}
 	a.escalate(RiskMutating, "ip may configure networking or start a process")
+}
+
+func (a *analyzer) escalateCommandName(arg string) bool {
+	if arg == "" || strings.HasPrefix(arg, "-") {
+		a.escalate(RiskUnknownEscalated, "Missing or unresolved ip exec command")
+		return true
+	}
+	return false
 }
 
 func (a *analyzer) classifyIfconfig(args []string) {

@@ -692,3 +692,104 @@ func TestInspectionOptionBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// Hardening for hidden shell evaluation and option/file side effects.
+// Each rule keeps a safe positive and an adversarial bypass probe.
+func TestHiddenEvaluationAndToolBoundaries(t *testing.T) {
+	safe := []string{
+		`printf '%s\n' "$x"`,
+		`echo "${x:-default}"`,
+		`echo $((1+2))`,
+		`echo $((0x1f))`,
+		`echo "${arr[0]}"`,
+		`export LANG=C; ls`,
+		`sort names.txt`,
+		`uniq names.txt`,
+		`git status`,
+		`file README.md`,
+		`ss -t`,
+		`history`,
+		`less README.md`,
+		`more README.md`,
+		`find . -name '*.go'`,
+		`curl -s https://example.com`,
+		`ip netns list`,
+	}
+	for _, cmd := range safe {
+		if v := Analyze(cmd, false); v.RiskTier != RiskReadOnly {
+			t.Errorf("safe %q: got %s (%v)", cmd, v.RiskTier, v.Reasons)
+		}
+	}
+
+	cases := []struct {
+		cmd     string
+		minTier RiskTier
+	}{
+		// printf -v mutates variables; dynamic format can introduce options.
+		{`printf -v 'x[$(touch /tmp/p)]' foo`, RiskUnknownEscalated},
+		{`printf -v PATH /tmp/evil`, RiskUnknownEscalated},
+		{`fmt='-v PATH /tmp/evil'; printf "$fmt"`, RiskUnknownEscalated},
+		// ${x@P} prompt expansion executes substitutions stored in x.
+		{`x='$(touch /tmp/p)'; echo "${x@P}"`, RiskDestructive},
+		{`x='$(touch /tmp/p)'; echo ${x@P}`, RiskDestructive},
+		// Arithmetic variable references recursively evaluate stored strings.
+		{`echo $((x))`, RiskUnknownEscalated},
+		{`echo $((1+x[0]))`, RiskUnknownEscalated},
+		// Array subscripts in declarations evaluate hidden arithmetic commands.
+		{`declare 'a[$(touch /tmp/p)]=1'`, RiskUnknownEscalated},
+		{`declare a[x]=1`, RiskUnknownEscalated},
+		{`declare -a 'a[$(touch /tmp/p)]=1'`, RiskUnknownEscalated},
+		{`readonly 'a[$(touch /tmp/p)]=1'`, RiskUnknownEscalated},
+		// Dynamic flags can expand into write/delete/exec options.
+		{`sort $FLAGS`, RiskUnknownEscalated},
+		{`uniq $F`, RiskUnknownEscalated},
+		{`git diff $FLAGS`, RiskUnknownEscalated},
+		{`file $OPTS f`, RiskUnknownEscalated},
+		{`ss $OPTS`, RiskUnknownEscalated},
+		{`history $H`, RiskUnknownEscalated},
+		{`less $L f`, RiskUnknownEscalated},
+		{`more $M f`, RiskUnknownEscalated},
+		{`find . $F`, RiskUnknownEscalated},
+		{`find $F`, RiskUnknownEscalated},
+		// Literal side-effect flags.
+		{`file -C -m magic`, RiskMutating},
+		{`ss -K`, RiskDestructive},
+		{`ss -D out`, RiskMutating},
+		{`ss --diag=out`, RiskMutating},
+		{`history -w /tmp/h`, RiskMutating},
+		{`history -a /tmp/h`, RiskMutating},
+		{`curl --trace /tmp/t https://example.com`, RiskMutating},
+		{`curl --trace-ascii=/tmp/t https://example.com`, RiskMutating},
+		{`curl --libcurl /tmp/l.c https://example.com`, RiskMutating},
+		{`curl -w '%output{/tmp/out}hi' https://example.com`, RiskMutating},
+		{`curl --remote-name-all https://example.com/x`, RiskMutating},
+		{`curl -s --etag-save /tmp/e https://example.com`, RiskMutating},
+		{`curl -s --stderr /tmp/err https://example.com`, RiskMutating},
+		{`curl -s --hsts /tmp/h https://example.com`, RiskMutating},
+		{`curl -s --alt-svc /tmp/a https://example.com`, RiskMutating},
+		// ip exec/batch can run arbitrary commands or configure networking.
+		{`ip netns exec ns rm -rf /`, RiskDestructive},
+		{`ip vrf exec blue rm -rf /`, RiskDestructive},
+		{`ip -n ns netns exec ns2 rm -rf /`, RiskDestructive},
+		{`ip -batch file`, RiskMutating},
+		{`ip --batch=file`, RiskMutating},
+		// su command forms (clusters, long option, dynamic).
+		{`su --command='rm -rf /'`, RiskDestructive},
+		{`su -c'rm -rf /'`, RiskDestructive},
+		{`su -lc 'rm -rf /'`, RiskDestructive},
+		{`su -lc'rm -rf /'`, RiskDestructive},
+		{`su --command=$CMD`, RiskUnknownEscalated},
+	}
+	for _, tc := range cases {
+		v := Analyze(tc.cmd, false)
+		if tierRank(v.RiskTier) < tierRank(tc.minTier) {
+			t.Errorf("adversarial %q: got %s, want >= %s (%v)", tc.cmd, v.RiskTier, tc.minTier, v.Reasons)
+		}
+	}
+	for _, cmd := range []string{`su -c'rm -rf /'`, `su -lc 'rm -rf /'`, `su -lc'rm -rf /'`, `su --command='rm -rf /'`} {
+		v := Analyze(cmd, false)
+		if !slices.Contains(v.DetectedHazards, "destructive_flag") {
+			t.Errorf("%q: nested su script was not analyzed: hazards=%v reasons=%v", cmd, v.DetectedHazards, v.Reasons)
+		}
+	}
+}
