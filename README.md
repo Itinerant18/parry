@@ -31,13 +31,13 @@ Startup uses piped input with OS caches intact. It excludes model loading.
 
 ## Install
 
-[Download v0.5.0 and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) or follow the guide for your system.
+[Download v0.6.0 and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/tag/v0.6.0) or follow the guide for your system.
 
 | Platform | Start here |
 | --- | --- |
 | macOS, Apple Silicon or Intel | [Verify and install the archive](docs/GETTING_STARTED.md#macos) or use [Go](docs/GETTING_STARTED.md#install-with-go). Parry probes the built-in `sandbox-exec`. |
 | Linux, amd64 or arm64 | [Install the archive and Bubblewrap](docs/GETTING_STARTED.md#linux) or use [Go](docs/GETTING_STARTED.md#install-with-go). |
-| Windows 10 or 11, x64 or ARM64 | [Build the native CLI](docs/GETTING_STARTED.md#native-windows) or [use Ubuntu in WSL2](docs/GETTING_STARTED.md#ubuntu-in-wsl2). |
+| Windows 10 or 11, x64 or ARM64 | [Download the native CLI](docs/GETTING_STARTED.md#native-windows) or [use Ubuntu in WSL2](docs/GETTING_STARTED.md#ubuntu-in-wsl2). |
 
 After [installation](docs/GETTING_STARTED.md#install), try a local preview. The quoted command does not run.
 
@@ -47,8 +47,8 @@ parry preview --json 'touch report.txt'
 
 ### Windows Terminal desktop setup
 
-Build the native CLI from this checkout in PowerShell with Go 1.25 or newer.
-The v0.5.0 downloads predate native Windows support.
+Download and extract the native Windows ZIP, or build from this checkout in
+PowerShell with Go 1.25 or newer.
 
 ```powershell
 $env:CGO_ENABLED = '0'

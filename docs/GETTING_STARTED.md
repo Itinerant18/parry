@@ -7,9 +7,8 @@ Start with `--guard` if you want the same review for writes you type yourself.
 or `:setup` inside Parry. [Pick a provider](#ai-provider-setup) or choose **0**
 to stay offline. Shell commands work immediately, even if you skip setup.
 
-This guide covers the [v0.5.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.5.0),
-which includes `parry init`, `:setup` and the WSL2 profile. The native Windows
-instructions apply to this checkout and future releases with Windows ZIPs.
+This guide covers the [v0.6.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.6.0),
+which includes `parry init`, `:setup`, the WSL2 profile and native Windows CLI archives.
 See the [v0.4.0 measured results](../README.md#v040-measurements).
 
 [Install](#install) · [Providers](#ai-provider-setup) · [First two minutes](#first-two-minutes) ·
@@ -43,8 +42,8 @@ Linux x86-64 uses `linux_amd64` and 64-bit Arm uses `linux_arm64`.
 
 ### Install the release archive
 
-This block selects the v0.5.0 archive for the current machine, downloads the
-[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.5.0/checksums.txt)
+This block selects the v0.6.0 archive for the current machine, downloads the
+[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.6.0/checksums.txt)
 and checks just that archive before installing both binaries. macOS can use
 `shasum -a 256` when `sha256sum` is unavailable. The daemon stays stopped.
 
@@ -56,10 +55,10 @@ and checks just that archive before installing both binaries. macOS can use
     Darwin-x86_64) target=darwin_amd64 ;;
     Linux-aarch64|Linux-arm64) target=linux_arm64 ;;
     Linux-x86_64) target=linux_amd64 ;;
-    *) echo "No v0.5.0 archive for this system" >&2; exit 1 ;;
+    *) echo "No v0.6.0 archive for this system" >&2; exit 1 ;;
   esac
-  base=https://github.com/Itinerant18/parry/releases/download/v0.5.0
-  archive="parry_0.5.0_$target.tar.gz"
+  base=https://github.com/Itinerant18/parry/releases/download/v0.6.0
+  archive="parry_0.6.0_$target.tar.gz"
   cd "$(mktemp -d)"
   curl -fsSLO "$base/$archive"
   curl -fsSLO "$base/checksums.txt"
@@ -77,9 +76,35 @@ and checks just that archive before installing both binaries. macOS can use
 )
 ```
 
-Expect `OK` and `parry 0.5.0`. To upgrade, stop any running `parryd`, run the
+Expect `OK` and `parry 0.6.0`. To upgrade, stop any running `parryd`, run the
 same block again, then restart `parryd` and reopen any open Parry tabs. Continue
 with [the first launch](#first-launch).
+
+### Native Windows
+
+Download `parry_0.6.0_windows_amd64.zip` for x64 or
+`parry_0.6.0_windows_arm64.zip` for ARM64 from the
+[v0.6.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.6.0).
+Download `checksums.txt` from the same release and verify the archive in
+PowerShell before extracting it:
+
+```powershell
+$archive = 'parry_0.6.0_windows_amd64.zip' # choose arm64 for Windows on ARM
+$expected = (Select-String -Path .\checksums.txt -Pattern ([regex]::Escape($archive))).Line.Split()[0]
+$actual = (Get-FileHash ".\$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $expected) { throw 'SHA-256 checksum mismatch' }
+$bin = Join-Path $HOME '.local\bin\parry'
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
+Expand-Archive ".\$archive" -DestinationPath $bin -Force
+& (Join-Path $bin 'parry.exe') init
+```
+
+Add `$HOME\.local\bin\parry` to your user `PATH` to run `parry.exe` from
+CMD, PowerShell or Windows Terminal. To install a Windows Terminal profile,
+run the [native profile installer](../contrib/windows-terminal/install.ps1)
+from a source checkout and point it at the extracted executable. Windows has
+no kernel read-only sandbox, so `--auto-read` stays disabled and `:ro` uses
+the AST safety gate. The Windows ZIP contains the CLI; `parryd` remains Unix-only.
 
 ### Install with Go
 
@@ -96,7 +121,7 @@ parry init
 For a **tagged release** instead, use the following instructions.
 
 With [Go](https://go.dev/doc/install) 1.25.0 or newer, install the CLI on Linux or macOS.
-`@latest` follows new releases. Substitute `@v0.5.0` to pin this version.
+`@latest` follows new releases. Substitute `@v0.6.0` to pin this version.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
