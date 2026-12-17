@@ -5,7 +5,8 @@
       "name": "parry",
       "commandline": "wsl.exe -d Ubuntu -- bash -lc \"exec parry\"",
       "startingDirectory": "~",
-      "colorScheme": "parry"
+      "colorScheme": "parry",
+      "icon": "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\parry\\parry.png"
     }
   ],
   "schemes": [

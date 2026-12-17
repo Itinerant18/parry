@@ -32,7 +32,10 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $source = Join-Path $PSScriptRoot 'parry.json'
+$iconSource = Join-Path $PSScriptRoot 'parry.png'
 $destination = Join-Path $directory 'parry.json'
+$iconDestination = Join-Path $directory 'parry.png'
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 Copy-Item -LiteralPath $source -Destination $destination -Force
-Write-Output "Installed $destination. Restart Windows Terminal and select parry from the profile menu."
+Copy-Item -LiteralPath $iconSource -Destination $iconDestination -Force
+Write-Output "Installed $destination and $iconDestination. Restart Windows Terminal and select parry from the profile menu."
