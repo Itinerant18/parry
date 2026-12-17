@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Parry</title>
+  <desc id="desc">An original kinetic P monogram combining a terminal prompt with a deflecting motion.</desc>
+  <defs>
+    <linearGradient id="surface" x1="56" y1="32" x2="456" y2="480" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#202B45"/>
+      <stop offset="1" stop-color="#101522"/>
+    </linearGradient>
+    <linearGradient id="motion" x1="106" y1="152" x2="405" y2="362" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A78BFA"/>
+      <stop offset=".52" stop-color="#67E8F9"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="132" fill="url(#surface)"/>
+  <path d="M112 168 208 256 112 344" fill="none" stroke="url(#motion)" stroke-width=" 30" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M236 360V166c0-29 22-51 51-51h43c66 0 104 36 104 91s-38 91-104 91H253"
+        fill="none" stroke="#F4F7FB" stroke-width=" 30" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m346 115 30-30" fill="none" stroke="#2DD4BF" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="392" cy="78" r="11" fill="#67E8F9"/>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 256" role="img" aria-labelledby="title desc">
+  <title id="title">Parry</title>
+  <desc id="desc">Parry terminal safety assistant logo.</desc>
+  <defs>
+    <linearGradient id="bg" x1="20" y1="10" x2="230" y2="246" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#172554"/>
+      <stop offset="1" stop-color="#0B1220"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="64" y1="48" x2="190" y2="210" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67E8F9"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#bg)"/>
+  <path d="M128 38 199 66v56c0 48-29 78-71 96-42-18-71-48-71-96V66l71-28Z"
+        fill="#0F766E" fill-opacity=".12" stroke="url(#accent)" stroke-width="10" stroke-linejoin="round"/>
+  <path d="m95 103 31 25-31 25" fill="none" stroke="#F8FAFC" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M139 153h27" fill="none" stroke="#67E8F9" stroke-width="13" stroke-linecap="round"/>
+  <path d="m151 78 12 10 21-24" fill="none" stroke="#2DD4BF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="292" y="164" fill="#0F172A" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="124" font-weight="750" letter-spacing="-5">Parry</text>
+</svg>
