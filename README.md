@@ -9,9 +9,6 @@ local Ollama, or **0** for shell commands, safety checks and `??` explanations
 offline. You can also start typing commands immediately. No Ollama installation
 or model download is required.
 
-The setup menu is in the [current source build](docs/GETTING_STARTED.md#install-with-go).
-The v0.4.0 archive predates this feature.
-
 ## v0.4.0 measurements
 
 Linux amd64 on WSL2 Ubuntu 24.04, Intel Core i5-13450HX. The CLI and daemon
@@ -34,7 +31,7 @@ Startup uses piped input with OS caches intact. It excludes model loading.
 
 ## Install
 
-[Download v0.4.0 and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/tag/v0.4.0) or follow the guide for your system.
+[Download v0.5.0 and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) or follow the guide for your system.
 
 | Platform | Start here |
 | --- | --- |

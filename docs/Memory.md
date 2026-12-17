@@ -2,7 +2,7 @@
 
 **Last Updated:** December 16, 2026
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active phase** — [v0.4.0](https://github.com/Itinerant18/parry/releases/tag/v0.4.0) shipped at `08c29ef`. Windows Terminal setup follows on `master`. The Rust GUI remains paused at Stage 6C-2. The Homebrew tap and earlier Stage 1 timing check remain open.
+**Active phase** — [v0.5.0](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) shipped at `e806a37` with `parry init`, `:setup` and the Windows Terminal profile. The Rust GUI remains paused at Stage 6C-2. The Homebrew tap and earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
 
@@ -173,6 +173,10 @@
       - `GOOS=darwin` builds.
     - **One-word typos:** In `[RW]`, `gti` and `cd..` exit 127 at once with no planner call. In `:ro` and `:plan`, `gti` shows an `UNKNOWN_ESCALATED` `[BLOCKED]` card. Two-word typos (`gti status`) still go to AI as specified, and wait on the planner.
     - **Performance:** Startup is at parity with HEAD. tmux first prompt was 26.5 ms vs 28.8 ms, and interleaved piped medians were 9.5 vs 8.9 ms on `/mnt/c`. On ext4 they were 21.1 vs 21.1 ms. `--version` takes 2.0 ms and idle RSS is 12.9 MB. Both tmux figures include tmux polling overhead.
+
+### v0.5.0 release
+
+On December 17, 2026, the annotated [v0.5.0 tag](https://github.com/Itinerant18/parry/releases/tag/v0.5.0) at `e806a37` triggered [GoReleaser](https://github.com/Itinerant18/parry/actions/runs/50032019204). All four downloaded archives matched [checksums.txt](https://github.com/Itinerant18/parry/releases/download/v0.5.0/checksums.txt) and the Linux amd64 CLI printed `parry 0.5.0` under WSL2. The release adds `parry init` and `:setup`. A live `:setup` against a real cloud API has not been recorded yet.
 
 ### v0.4.0 release and Windows Terminal
 

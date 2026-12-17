@@ -3,13 +3,13 @@
 Type a command or ask a question in the same terminal. Review what the model proposes before it runs.
 Start with `--guard` if you want the same review for writes you type yourself.
 
-**Fastest start with the current source build** — run `parry init` in your shell
+**Fastest start** — run `parry init` in your shell
 or `:setup` inside Parry. [Pick a provider](#ai-provider-setup) or choose **0**
 to stay offline. Shell commands work immediately, even if you skip setup.
 
-This guide covers the [v0.4.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.4.0)
-and the Windows Terminal profile added in [`0e399e4`](https://github.com/Itinerant18/parry/commit/0e399e4e0b4931849fb2721e18befad9ea04c32a).
-See the [measured results](../README.md#v040-measurements).
+This guide covers the [v0.5.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.5.0),
+which includes `parry init`, `:setup` and the Windows Terminal profile.
+See the [v0.4.0 measured results](../README.md#v040-measurements).
 
 [Install](#install) · [Providers](#ai-provider-setup) · [First two minutes](#first-two-minutes) ·
 [Configuration](#configuration) · [Automation](#automation) · [Troubleshooting](#troubleshooting)
@@ -42,8 +42,8 @@ Linux x86-64 uses `linux_amd64` and 64-bit Arm uses `linux_arm64`.
 
 ### Install the release archive
 
-This block selects the v0.4.0 archive for the current machine, downloads the
-[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.4.0/checksums.txt)
+This block selects the v0.5.0 archive for the current machine, downloads the
+[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.5.0/checksums.txt)
 and checks just that archive before installing both binaries. macOS can use
 `shasum -a 256` when `sha256sum` is unavailable. The daemon stays stopped.
 
@@ -55,10 +55,10 @@ and checks just that archive before installing both binaries. macOS can use
     Darwin-x86_64) target=darwin_amd64 ;;
     Linux-aarch64|Linux-arm64) target=linux_arm64 ;;
     Linux-x86_64) target=linux_amd64 ;;
-    *) echo "No v0.4.0 archive for this system" >&2; exit 1 ;;
+    *) echo "No v0.5.0 archive for this system" >&2; exit 1 ;;
   esac
-  base=https://github.com/Itinerant18/parry/releases/download/v0.4.0
-  archive="parry_0.4.0_$target.tar.gz"
+  base=https://github.com/Itinerant18/parry/releases/download/v0.5.0
+  archive="parry_0.5.0_$target.tar.gz"
   cd "$(mktemp -d)"
   curl -fsSLO "$base/$archive"
   curl -fsSLO "$base/checksums.txt"
@@ -76,12 +76,13 @@ and checks just that archive before installing both binaries. macOS can use
 )
 ```
 
-Expect `OK` and `parry 0.4.0`. Continue with [the first launch](#first-launch).
+Expect `OK` and `parry 0.5.0`. To upgrade, run the same block again and
+reopen any open Parry tabs. Continue with [the first launch](#first-launch).
 
 ### Install with Go
 
-For `parry init` and `:setup`, build the current checkout from its repository
-root. The v0.4.0 archive predates the menu. Use Go 1.25 or newer.
+To build the current checkout instead, run this from its repository root.
+Use Go 1.25 or newer.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -93,7 +94,7 @@ parry init
 For a **tagged release** instead, use the following instructions.
 
 With [Go](https://go.dev/doc/install) 1.25.0 or newer, install the CLI on Linux or macOS.
-`@latest` follows new releases. Substitute `@v0.4.0` to pin this version.
+`@latest` follows new releases. Substitute `@v0.5.0` to pin this version.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
