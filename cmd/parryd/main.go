@@ -44,7 +44,7 @@ func run() error {
 	if len(cfg.Warnings) > 0 {
 		fmt.Fprintln(os.Stderr, "parryd: invalid repository policy, command reviews disabled until corrected")
 	}
-	client, err := llm.NewConnector(core.Provider(llm.Config{}, cfg.User, os.Getenv))
+	client, err := core.Connect(core.Provider(llm.Config{}, cfg.User, os.Getenv))
 	if err != nil {
 		return err
 	}

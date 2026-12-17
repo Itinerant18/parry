@@ -289,3 +289,45 @@ func TestNoFallbackBetweenProviders(t *testing.T) {
 		t.Fatal("a failing provider contacted another endpoint")
 	}
 }
+
+// Compatible hosts that reject json_schema get one json_object retry. The
+// reply must still pass the local closed-schema check. Never for llama-server.
+func TestJSONObjectFallback(t *testing.T) {
+	for _, tc := range []struct {
+		provider, reply, want string
+		calls                 int
+		rejectBoth            bool
+	}{
+		{"openai", validPlan, "", 2, false},
+		{"openai", strings.Replace(validPlan, `"flag"`, `"invalid"`, 1), "invalid CommandPlan", 2, false},
+		{"openai", validPlan, "HTTP 400", 2, true},
+		{"llamacpp", validPlan, "HTTP 400", 1, false},
+	} {
+		var reqs []map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			reqs = append(reqs, body)
+			if tc.rejectBoth || body["response_format"].(map[string]any)["type"] == "json_schema" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(wrap["llamacpp"](tc.reply, "stop"))
+		}))
+		c, err := NewConnector(Config{Provider: tc.provider, BaseURL: srv.URL, Model: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.PlanCommand(context.Background(), "list files", EnvContext{})
+		srv.Close()
+		if len(reqs) != tc.calls || (tc.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s %q: %d calls, err %v", tc.provider, tc.want, len(reqs), err)
+		}
+		if tc.calls == 2 && !tc.rejectBoth {
+			system := reqs[1]["messages"].([]any)[0].(map[string]any)["content"].(string)
+			if !strings.Contains(system, `"model_risk_hint"`) || reqs[1]["response_format"].(map[string]any)["type"] != "json_object" {
+				t.Fatal("fallback must send json_object with the schema in the system prompt")
+			}
+		}
+	}
+}

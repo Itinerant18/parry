@@ -41,6 +41,8 @@ type session struct {
 	timeout            time.Duration
 	client             llm.Connector
 	model              string
+	localOnly          bool
+	welcome            bool
 	sandboxName        string
 	hasSandbox         bool
 	// run streams and capture discards child output; both are reached only
@@ -128,7 +130,7 @@ func main() {
 	localOnly := flag.Bool("local-only", false, "Limit model requests to loopback and disable HTTP proxies")
 	guarded := flag.Bool("guard", false, "Start read-only, require approval for raw writes in :rw and durable audit for every launch")
 	readOnly := flag.Bool("read-only", false, "Enforce read-only policy")
-	provider := flag.String("provider", "", "AI provider: "+llm.Providers+" (PARRY_PROVIDER; default ollama)")
+	provider := flag.String("provider", "", "AI provider: "+llm.Providers+" or none (PARRY_PROVIDER; default ollama)")
 	model := flag.String("model", "", "Model name (PARRY_MODEL)")
 	apiBase := flag.String("api-base", "", "Provider API base URL (PARRY_API_BASE)")
 	timeoutSec := flag.Int("timeout", 30, "Timeout in seconds for AI-generated commands")
@@ -144,6 +146,13 @@ func main() {
 	}
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if flag.Arg(0) == "init" {
+		if flag.NArg() != 1 || len(set) > 1 || len(set) == 1 && !set["local-only"] {
+			fmt.Fprintln(os.Stderr, "usage: parry [--local-only] init")
+			os.Exit(exitUsage)
+		}
+		os.Exit(initCommand(*localOnly))
+	}
 	if (*prompt != "") != *jsonOut {
 		fmt.Fprintln(os.Stderr, "-p and --json must be used together")
 		os.Exit(exitUsage)
@@ -189,6 +198,10 @@ func main() {
 			os.Exit(exitUsage)
 		}
 		previewSession := session{cwd: cwd, readOnly: opts.readOnly, guarded: *guarded}
+		if cfg.Provider == "none" {
+			fmt.Fprintln(os.Stderr, core.ErrNoAI)
+			os.Exit(exitUsage)
+		}
 		body, err := llm.PreviewPlan(cfg, redact.Scrub(flag.Arg(1)), previewSession.env())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -199,7 +212,7 @@ func main() {
 		}
 		return
 	}
-	client, err := llm.NewConnector(cfg)
+	client, err := core.Connect(cfg)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(exitUsage)
@@ -218,6 +231,7 @@ func main() {
 	s := &session{
 		guarded: *guarded, loadPolicy: config.Load, cwd: cwd, readOnly: opts.readOnly, timeout: time.Duration(opts.timeout) * time.Second,
 		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available,
+		localOnly: cfg.LocalOnly, welcome: firstRun(conf.UserPath, set, os.Getenv),
 		auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
 		policy: conf.Policy, repoTools: conf.RepoTools, repoConfig: conf.RepoPath,
 		gitCWD: cwd,
@@ -281,8 +295,16 @@ func (s *session) printBanner() {
 	if s.hasSandbox {
 		guard = "AST + " + s.sandboxName
 	}
+	label := "No AI"
+	if s.client != nil {
+		label = s.client.Name() + " " + tui.Sanitize(s.model)
+	}
 	fmt.Printf("%s %s %s %s %s %s\n", tui.Bold(tui.Accent("parry")), tui.Dim(version), tui.Pill(mode),
-		guard, tui.Dim("· "+s.client.Name()+" "+s.model+" ·"), tui.Dim(":help"))
+		guard, tui.Dim("· "+label+" ·"), tui.Dim(":help"))
+	if s.welcome {
+		fmt.Println("parry is a lightweight native terminal with command safety—not a coding agent. Shell commands work immediately.")
+		fmt.Println("For plain-English command help, run :setup to connect a free/low-cost API key (Gemini, OpenRouter, ChatGPT, Claude, DeepSeek, Qwen, NVIDIA, Kimi) or local Ollama—0 GB required.")
+	}
 	if s.guarded && !s.hasSandbox {
 		fmt.Println(tui.Warn("  ! Guard cannot run read-only commands without an OS sandbox. Planning is available."))
 	} else if !s.hasSandbox {
@@ -377,6 +399,10 @@ func (s *session) loop() {
 
 func (s *session) handleBuiltin(cmd string) {
 	switch strings.ToLower(cmd) {
+	case ":setup":
+		if err := s.setupProvider(); err != nil {
+			fmt.Println("Setup stopped.", tui.Sanitize(err.Error()))
+		}
 	case ":plan":
 		s.planOnly = true
 		fmt.Println("[PLAN] Suggestions only. Use :rw or :ro to resume execution.")
@@ -428,6 +454,7 @@ func (s *session) handleBuiltin(cmd string) {
 		fmt.Printf("Audit log path: %s\n", s.auditLogger.Path)
 	case ":help":
 		fmt.Println("Builtins:")
+		fmt.Println("  :setup        Connect a provider or switch to shell and safety only")
 		fmt.Println("  :plan         Suggest and analyze without running commands")
 		fmt.Println("  :ro / :rw     Toggle strict Read-Only mode (AST + OS sandbox)")
 		fmt.Println("  :autoread     Toggle sandboxed auto-run of READ_ONLY AI commands")
@@ -786,6 +813,10 @@ func (s *session) chooseTargets(intent, rows string) ([]string, error) {
 }
 
 func (s *session) handleAIIntent(raw, intent string) {
+	if s.client == nil {
+		fmt.Println(core.ErrNoAI)
+		return
+	}
 	var plan llm.CommandPlan
 	err := s.waitFor("Planning with "+s.model+"...", func(ctx context.Context) error {
 		var err error

@@ -28,6 +28,23 @@ func TestScrubSecrets(t *testing.T) {
 		{"quoted value", "AUTH='one two three'", "two three"},
 		{"JSON credential", `{"service_cred":"aB1-dE2_fG3+hI4="}`, "aB1-dE2_fG3+hI4="},
 		{"escaped quote", `TOKEN="first\"second"`, "second"},
+		{"basic header", "Authorization: Basic dXNlcjpwYXNzMTIz", "dXNlcjpwYXNzMTIz"},
+		{"proxy basic header", "Proxy-Authorization: Basic cHJveHk6c2VjcmV0", "cHJveHk6c2VjcmV0"},
+		{"postgres url", "postgres://app:pg_supersecret@db.internal:5432/prod", "pg_supersecret"},
+		{"redis url", "redis://:redis_secret_pw@cache.internal:6379/0", "redis_secret_pw"},
+		{"mysql url", "mysql://root:mysql_secret_pw@127.0.0.1/app", "mysql_secret_pw"},
+		{"mongodb url", "mongodb+srv://user:mongodb_secret_pw@cluster.example/app", "mongodb_secret_pw"},
+		{"lowercase pem", "-----begin rsa private key-----\n" + payload + "\n-----end rsa private key-----", payload},
+		{"aws sts key", "ASIAIOSFODNN7EXAMPLE", "ASIAIOSFODNN7EXAMPLE"},
+		// Fake fixtures, split so secret scanners do not flag the source.
+		{"slack bot token", "xox" + "b-123456789012-123456789012-AbCdEfGhIjKlMnOpQrStUvWx", "AbCdEfGhIjKlMnOpQrStUvWx"},
+		{"stripe key", "sk_" + "live_1234567890abcdefghijklmnop", "sk_" + "live_1234567890abcdefghijklmnop"},
+		{"stripe webhook", "whsec_1234567890abcdefghijklmnop", "whsec_1234567890abcdefghijklmnop"},
+		{"gitlab token", "glpat-1234567890abcdefghij", "glpat-1234567890abcdefghij"},
+		{"npm token", "npm_1234567890abcdefghijklmnopqrstuvwxyz", "npm_1234567890abcdefghijklmnopqrstuvwxyz"},
+		{"huggingface token", "hf_1234567890abcdefghijklmnopqrstuv", "hf_1234567890abcdefghijklmnopqrstuv"},
+		{"google oauth token", "ya29.a0AfH6SMC_example_token_value", "ya29.a0AfH6SMC_example_token_value"},
+		{"x api key header", "X-API-Key: header_secret_value_123", "header_secret_value_123"},
 	}
 
 	for _, prefix := range []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"} {

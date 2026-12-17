@@ -36,19 +36,18 @@ type Policy struct {
 	ProtectedPaths []string `yaml:"protected_paths"`
 }
 
-// User is the user's own config file. API keys never live in YAML: name the
-// environment variable that holds the key instead.
+// User holds settings only. APIKeyEnv identifies a credential, never its value.
 type User struct {
-	LocalOnly bool   `yaml:"local_only"`
-	Provider  string `yaml:"provider"`
-	Model     string `yaml:"model"`
-	APIBase   string `yaml:"api_base"`
-	APIKeyEnv string `yaml:"api_key_env"`
-	Timeout   int    `yaml:"timeout"`
-	AutoRead  bool   `yaml:"auto_read"`
-	ReadOnly  bool   `yaml:"read_only"`
-	PTY       bool   `yaml:"pty"`
-	Policy    Policy `yaml:"policy"`
+	LocalOnly bool   `yaml:"local_only,omitempty"`
+	Provider  string `yaml:"provider,omitempty"`
+	Model     string `yaml:"model,omitempty"`
+	APIBase   string `yaml:"base_url,omitempty"`
+	APIKeyEnv string `yaml:"api_key_env,omitempty"`
+	Timeout   int    `yaml:"timeout,omitempty"`
+	AutoRead  bool   `yaml:"auto_read,omitempty"`
+	ReadOnly  bool   `yaml:"read_only,omitempty"`
+	PTY       bool   `yaml:"pty,omitempty"`
+	Policy    Policy `yaml:"policy,omitempty"`
 }
 
 // repo is everything a .parry.yaml may contain.
@@ -71,7 +70,7 @@ var (
 	envName  = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 )
 
-var providers = []string{"ollama", "llamacpp", "openai", "gemini", "anthropic"}
+var providers = []string{"none", "ollama", "llamacpp", "openai", "gemini", "anthropic"}
 
 // UserPath returns $XDG_CONFIG_HOME/parry/config.yaml, else
 // ~/.config/parry/config.yaml.
@@ -86,10 +85,8 @@ func UserPath() string {
 	return filepath.Join(home, ".config", "parry", "config.yaml")
 }
 
-// Load reads the user file (an invalid user file is an error: it is the
-// user's own and should fail loudly) and the nearest .parry.yaml from cwd up
-// to the repository root (an invalid repo file is ignored with a warning).
-func Load(cwd string) (Loaded, error) {
+// LoadUser never consults a repository. Setup must not persist project policy.
+func LoadUser() (Loaded, error) {
 	var l Loaded
 	if path := UserPath(); path != "" {
 		data, err := readUserFile(path)
@@ -98,14 +95,35 @@ func Load(cwd string) (Loaded, error) {
 		case err != nil:
 			return l, fmt.Errorf("%s: %w", path, err)
 		default:
-			if err := decodeStrict(data, &l.User); err != nil {
+			var file struct {
+				User       `yaml:",inline"`
+				LegacyBase string `yaml:"api_base"`
+			}
+			if err := decodeStrict(data, &file); err != nil {
 				return l, fmt.Errorf("%s: %w", path, err)
+			}
+			l.User = file.User
+			if file.LegacyBase != "" {
+				if l.User.APIBase != "" {
+					return l, errors.New("set only one of base_url and api_base")
+				}
+				l.User.APIBase = file.LegacyBase
 			}
 			if err := l.User.validate(); err != nil {
 				return l, fmt.Errorf("%s: %w", path, err)
 			}
 			l.UserPath = path
 		}
+	}
+	return l, nil
+}
+
+// Load adds the nearest .parry.yaml up to the repository root. An invalid
+// user file fails loudly. An invalid project file is ignored with a warning.
+func Load(cwd string) (Loaded, error) {
+	l, err := LoadUser()
+	if err != nil {
+		return l, err
 	}
 	l.Policy = safety.Policy{
 		ReadOnlyTools:  slices.Clone(l.User.Policy.ReadOnlyTools),

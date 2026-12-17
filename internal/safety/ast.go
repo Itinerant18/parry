@@ -306,6 +306,28 @@ func (a *analyzer) walk(root syntax.Node, depth int) {
 			}
 		case *syntax.CoprocClause, *syntax.FuncDecl, *syntax.LetClause, *syntax.ArithmCmd:
 			a.escalate(RiskUnknownEscalated, "Unsupported shell construct")
+		case *syntax.ArithmExp:
+			if !arithmeticConstant(n.X) {
+				a.addHazard("arithmetic_eval")
+				a.escalate(RiskUnknownEscalated, "Arithmetic expression references variables that can evaluate hidden shell code")
+			}
+		case *syntax.ParamExp:
+			if n.Exp != nil && n.Exp.Op == syntax.OtherParamOps {
+				op := wordLiteral(n.Exp.Word)
+				if op == "P" || op == "" {
+					a.addHazard("param_prompt_expansion")
+					a.escalate(RiskDestructive, "Prompt expansion can execute embedded command substitutions")
+				}
+			}
+			if n.Index != nil && !arithmeticIndexSafe(n.Index) {
+				a.addHazard("arithmetic_eval")
+				a.escalate(RiskUnknownEscalated, "Parameter array subscript can evaluate hidden shell code")
+			}
+		case *syntax.Assign:
+			if n.Index != nil && !arithmeticIndexSafe(n.Index) {
+				a.addHazard("arithmetic_eval")
+				a.escalate(RiskUnknownEscalated, "Array subscript can evaluate hidden shell code")
+			}
 		case *syntax.Redirect:
 			a.inspectRedirect(n)
 		case *syntax.CmdSubst:
@@ -317,16 +339,52 @@ func (a *analyzer) walk(root syntax.Node, depth int) {
 		case *syntax.DeclClause:
 			// export/declare/local/readonly/typeset NAME=value persists the
 			// override for every later command in the same shell.
-			for _, as := range n.Args {
-				if as.Name != nil {
-					a.checkEnvAssign(as.Name.Value + "=")
-				}
-			}
+			a.inspectDeclClause(n)
 		case *syntax.CallExpr:
 			a.inspectCallExpr(n, depth)
 		}
 		return true
 	})
+}
+
+// inspectDeclClause covers both parsed NAME=value assignments and naked
+// declaration arguments, which the shell parses at run time (including array
+// subscripts that evaluate command substitutions).
+func (a *analyzer) inspectDeclClause(n *syntax.DeclClause) {
+	for _, as := range n.Args {
+		if as.Name != nil {
+			a.checkEnvAssign(as.Name.Value + "=")
+			continue
+		}
+		if !as.Naked || as.Value == nil {
+			continue
+		}
+		text := wordText(as.Value)
+		val := wordLiteral(as.Value)
+		if val == "" {
+			if text != "''" && text != "\"\"" {
+				a.addHazard("arithmetic_eval")
+				a.escalate(RiskUnknownEscalated, "Dynamic declaration argument can evaluate hidden shell code")
+			}
+			continue
+		}
+		if strings.HasPrefix(val, "-") {
+			continue // declaration options such as -a, -x, -r
+		}
+		eq := strings.IndexByte(val, '=')
+		nameHasSubscript := eq > 0 && strings.Contains(val[:eq], "[")
+		hiddenEval := strings.Contains(val, "$(") || strings.Contains(val, "`") || nameHasSubscript
+		if nameHasSubscript {
+			a.addHazard("arithmetic_eval")
+		}
+		if hiddenEval {
+			a.addHazard("arithmetic_eval")
+			a.escalate(RiskUnknownEscalated, "Declaration argument can evaluate hidden shell code")
+		}
+		if eq > 0 {
+			a.checkEnvAssign(val)
+		}
+	}
 }
 
 func (a *analyzer) inspectRedirect(r *syntax.Redirect) {
@@ -413,7 +471,7 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	}
 	restArgs := args[1:]
 	restLits := lits[1:]
-	a.checkArgumentTraps(bin, restLits)
+	a.checkArgumentTraps(bin, restArgs, restLits)
 
 	// 1. Eval / source / dot
 	if bin == "eval" || bin == "source" || bin == "." || bin == "exec" {
@@ -428,10 +486,42 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		a.addHazard("wrapper_unwrap")
 		a.escalate(RiskDestructive, "Privilege escalation via "+bin)
 		if bin == "su" {
-			for i, arg := range restArgs {
-				if arg == "-c" || arg == "--command" {
+			for i := 0; i < len(restArgs); i++ {
+				raw, lit := restArgs[i], restLits[i]
+				if lit == "" && raw != "''" && raw != "\"\"" {
+					a.addHazard("dynamic_command_name")
+					a.escalate(RiskUnknownEscalated, "Dynamic su argument cannot be verified")
+					return
+				}
+				switch {
+				case raw == "-c" || raw == "--command":
 					a.inspectScript(restLits, i+1, depth)
 					return
+				case strings.HasPrefix(raw, "--command="):
+					a.parseAndWalk(strings.TrimPrefix(lit, "--command="), depth+1)
+					return
+				case strings.HasPrefix(raw, "-") && !strings.HasPrefix(raw, "--"):
+					// Short option clusters may attach the command (-cCMD,
+					// -lcCMD) or take it from the next argument (-lc CMD).
+					// Value-taking options (-s, -g, -G) consume the rest of
+					// the cluster, so only inspect 'c' before one of those.
+					opts := strings.TrimPrefix(lit, "-")
+					for j := 0; j < len(opts); j++ {
+						switch opts[j] {
+						case 'c':
+							if script := opts[j+1:]; script != "" {
+								a.parseAndWalk(script, depth+1)
+							} else {
+								a.inspectScript(restLits, i+1, depth)
+							}
+							return
+						case 's', 'g', 'G':
+							if j+1 == len(opts) {
+								i++ // consumes the next argument
+							}
+							j = len(opts)
+						}
+					}
 				}
 			}
 			return // A username is not an executable.
@@ -551,7 +641,8 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	// 7. Subcommand-aware tools
 	switch bin {
 	case "awk", "gawk", "sed", "curl", "base64", "find", "date", "tree", "rg", "fd", "yq",
-		"bat", "batcat", "ncdu", "xxd", "dust", "zless", "rsync", "ip", "ifconfig", "sysctl":
+		"bat", "batcat", "ncdu", "xxd", "dust", "zless", "rsync", "ip", "ifconfig", "sysctl",
+		"sort", "uniq", "git", "file", "ss", "history", "less", "more":
 		for i, lit := range restLits {
 			if lit == "" && restArgs[i] != "''" && restArgs[i] != "\"\"" {
 				a.escalate(RiskUnknownEscalated, "Dynamic flags or script cannot be verified for "+bin)
@@ -588,7 +679,7 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		}
 		return
 	case "ip":
-		a.classifyIP(restArgs)
+		a.classifyIP(restArgs, restLits, depth)
 		return
 	case "ifconfig":
 		a.classifyIfconfig(restArgs)
@@ -661,6 +752,11 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 }
 
 func (a *analyzer) classifyFind(args []string, lits []string, depth int) {
+	for i := range args {
+		if lits[i] == "" && args[i] != "''" && args[i] != "\"\"" {
+			a.escalate(RiskUnknownEscalated, "Dynamic flags or paths cannot be verified for find")
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch arg {
@@ -923,6 +1019,47 @@ func wordText(w *syntax.Word) string {
 	return buf.String()
 }
 
+var numericArithmetic = regexp.MustCompile(`^(?:[0-9]+|0[xX][0-9a-fA-F]+|[0-9]+#[0-9a-zA-Z@_]+)$`)
+
+// arithmeticConstant reports whether an arithmetic expression contains only
+// numeric constants. Any variable reference can recursively evaluate a string
+// stored in that variable, including hidden command substitutions, so
+// references are escalated instead.
+func arithmeticConstant(expr syntax.ArithmExpr) bool {
+	if expr == nil {
+		return true
+	}
+	switch e := expr.(type) {
+	case *syntax.BinaryArithm:
+		return arithmeticConstant(e.X) && arithmeticConstant(e.Y)
+	case *syntax.UnaryArithm:
+		return arithmeticConstant(e.X)
+	case *syntax.ParenArithm:
+		return arithmeticConstant(e.X)
+	case *syntax.Word:
+		if len(e.Parts) != 1 {
+			return false
+		}
+		lit, ok := e.Parts[0].(*syntax.Lit)
+		if !ok {
+			return false
+		}
+		return numericArithmetic.MatchString(strings.TrimSpace(lit.Value))
+	default:
+		// ParamExp, CmdSubst, ProcSubst and any unknown arithmetic node.
+		return false
+	}
+}
+
+func arithmeticIndexSafe(expr syntax.ArithmExpr) bool {
+	if w, ok := expr.(*syntax.Word); ok {
+		if lit := wordLiteral(w); lit == "@" || lit == "*" {
+			return true // all-elements array expansion does not evaluate math
+		}
+	}
+	return arithmeticConstant(expr)
+}
+
 func isSensitivePath(target string) bool {
 	target = filepath.Clean(target)
 	for _, prefix := range sensitivePathPrefixes {
@@ -1139,13 +1276,15 @@ func (a *analyzer) classifyXXD(args []string) {
 }
 
 // checkArgumentTraps covers arguments that turn an otherwise read-only tool
-// into code execution or a file write.
-func (a *analyzer) checkArgumentTraps(bin string, args []string) {
+// into code execution or a file write. raws preserves the original spelling
+// (so literal empty quotes are not mistaken for dynamic expansions) while
+// lits holds the statically resolved text.
+func (a *analyzer) checkArgumentTraps(bin string, raws, lits []string) {
 	switch bin {
 	case "bat", "batcat", "zless", "dust", "rsync":
 		// An unqualified glob can turn a filename into a flag. Quoting
 		// information is lost during wrapper unwrapping, so fail closed.
-		for _, arg := range args {
+		for _, arg := range lits {
 			if arg == "--" {
 				break
 			}
@@ -1158,14 +1297,35 @@ func (a *analyzer) checkArgumentTraps(bin string, args []string) {
 	}
 	switch bin {
 	case "env", "export", "declare", "typeset", "readonly", "local":
-		for _, arg := range args {
+		for _, arg := range lits {
 			if strings.Contains(arg, "=") && !strings.HasPrefix(arg, "-") {
 				a.checkEnvAssign(arg)
 			}
 		}
+	case "printf":
+		if len(lits) == 0 {
+			break
+		}
+		first := lits[0]
+		if first == "" {
+			if raws[0] != "''" && raws[0] != "\"\"" {
+				a.escalate(RiskUnknownEscalated, "Dynamic printf format or options cannot be verified")
+			}
+			break
+		}
+		if first == "--" {
+			break
+		}
+		// Bash printf accepts -v var before the format. -v mutates shell
+		// variables, and an array subscript is evaluated as arithmetic,
+		// including command substitutions hidden in the variable name.
+		if strings.HasPrefix(first, "-") {
+			a.addHazard("printf_option")
+			a.escalate(RiskUnknownEscalated, "printf options or variable assignment cannot be verified")
+		}
 	case "date":
 		// Numeric date operands can set the system clock on GNU and BSD.
-		for _, arg := range args {
+		for _, arg := range lits {
 			if hasShortOrLongFlag([]string{arg}, 's', "--set") ||
 				(len(arg) > 0 && arg[0] >= '0' && arg[0] <= '9') {
 				a.escalate(RiskMutating, "date may set the system clock")
@@ -1173,52 +1333,110 @@ func (a *analyzer) checkArgumentTraps(bin string, args []string) {
 			}
 		}
 	case "tree":
-		if hasShortOrLongFlag(args, 'o', "--output") {
+		if hasShortOrLongFlag(lits, 'o', "--output") {
 			a.escalate(RiskMutating, "tree can save its listing to disk")
 		}
 	case "yq":
-		if hasShortOrLongFlag(args, 'i', "--inplace") || hasShortOrLongFlag(args, 0, "--in-place") || hasShortOrLongFlag(args, 's', "--split-exp") {
+		if hasShortOrLongFlag(lits, 'i', "--inplace") || hasShortOrLongFlag(lits, 0, "--in-place") || hasShortOrLongFlag(lits, 's', "--split-exp") {
 			a.escalate(RiskMutating, "yq may write output files")
 		}
 	case "rg":
-		if hasShortOrLongFlag(args, 0, "--pre") || hasShortOrLongFlag(args, 'z', "--search-zip") {
+		if hasShortOrLongFlag(lits, 0, "--pre") || hasShortOrLongFlag(lits, 'z', "--search-zip") {
 			a.escalate(RiskUnknownEscalated, "rg can invoke external programs")
 		}
 	case "fd":
-		if hasShortOrLongFlag(args, 'x', "--exec") || hasShortOrLongFlag(args, 'X', "--exec-batch") {
+		if hasShortOrLongFlag(lits, 'x', "--exec") || hasShortOrLongFlag(lits, 'X', "--exec-batch") {
 			a.escalate(RiskUnknownEscalated, "fd can execute a command on matches")
 		}
 	case "bat", "batcat":
-		if slices.Contains(args, "cache") || hasShortOrLongFlag(args, 0, "--generate-config-file") {
+		if slices.Contains(lits, "cache") || hasShortOrLongFlag(lits, 0, "--generate-config-file") {
 			a.escalate(RiskMutating, "bat can change its cache or configuration")
 		}
-		if hasShortOrLongFlag(args, 0, "--pager") || hasShortOrLongFlag(args, 0, "--lessopen") {
+		if hasShortOrLongFlag(lits, 0, "--pager") || hasShortOrLongFlag(lits, 0, "--lessopen") {
 			a.escalate(RiskUnknownEscalated, "bat can invoke a custom pager or preprocessor")
 		}
 	case "dust":
-		if hasShortOrLongFlag(args, 'j', "--output-json") {
+		if hasShortOrLongFlag(lits, 'j', "--output-json") {
 			a.escalate(RiskMutating, "dust may export a JSON file")
 		}
 	case "ncdu":
-		a.classifyNCDU(args)
+		a.classifyNCDU(lits)
 	case "xxd":
-		a.classifyXXD(args)
+		a.classifyXXD(lits)
 	case "zless", "less", "more":
-		if hasShortOrLongFlag(args, 'o', "--log-file") || hasShortOrLongFlag(args, 'O', "--LOG-FILE") {
+		if hasShortOrLongFlag(lits, 'o', "--log-file") || hasShortOrLongFlag(lits, 'O', "--LOG-FILE") {
 			a.escalate(RiskMutating, "Pager can write a log file")
 		}
 		// +cmd runs pager commands at start-up; "!" and "|" reach a shell.
-		for _, arg := range args {
+		for _, arg := range lits {
 			if strings.HasPrefix(arg, "+") && strings.ContainsAny(arg, "!|") {
 				a.addHazard("pager_command")
 				a.escalate(RiskUnknownEscalated, "Pager start-up command can run a shell")
 			}
 		}
+	case "file":
+		if hasShortOrLongFlag(lits, 'C', "--compile") {
+			a.escalate(RiskMutating, "file can compile a magic file to disk")
+		}
+	case "ss":
+		if hasShortOrLongFlag(lits, 'K', "--kill") {
+			a.addHazard("destructive_flag")
+			a.escalate(RiskDestructive, "ss can forcibly close sockets")
+		}
+		for _, arg := range lits {
+			if strings.HasPrefix(arg, "-D") || arg == "--diag" || strings.HasPrefix(arg, "--diag=") {
+				a.escalate(RiskMutating, "ss can dump diagnostics to a file")
+				break
+			}
+		}
+	case "history":
+		for i, arg := range lits {
+			if arg == "--" {
+				break
+			}
+			if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") {
+				continue
+			}
+			opts := arg[1:]
+			if !strings.ContainsAny(opts, "warncds") {
+				continue
+			}
+			a.escalate(RiskMutating, "history can modify or write shell history")
+			if strings.ContainsAny(opts, "wa") {
+				target := ""
+				if idx := strings.IndexAny(opts, "wa"); idx >= 0 && idx+1 < len(opts) {
+					target = opts[idx+1:]
+				} else if i+1 < len(lits) {
+					target = lits[i+1]
+				}
+				if target != "" && (isSensitivePath(target) || a.protectedByPolicy(target)) {
+					a.escalate(RiskDestructive, "history writes shell history to a sensitive path: "+target)
+				}
+			}
+		}
+	case "curl":
+		for _, arg := range lits {
+			switch {
+			case arg == "--remote-name-all",
+				arg == "--libcurl", strings.HasPrefix(arg, "--libcurl="),
+				arg == "--trace", strings.HasPrefix(arg, "--trace="),
+				arg == "--trace-ascii", strings.HasPrefix(arg, "--trace-ascii="),
+				arg == "--etag-save", strings.HasPrefix(arg, "--etag-save="),
+				arg == "--hsts", strings.HasPrefix(arg, "--hsts="),
+				arg == "--alt-svc", strings.HasPrefix(arg, "--alt-svc="),
+				arg == "--stderr", strings.HasPrefix(arg, "--stderr="):
+				a.escalate(RiskMutating, "curl can write diagnostics, caches or generated code to disk")
+			}
+			// -w/--write-out can write arbitrary files with %output{file}.
+			if strings.Contains(arg, "%output{") {
+				a.escalate(RiskMutating, "curl write-out can write files")
+			}
+		}
 	case "uniq":
 		// uniq [OPTION]... [INPUT [OUTPUT]]: the second operand is written.
 		var operands []string
-		for i := 0; i < len(args); i++ {
-			switch arg := args[i]; {
+		for i := 0; i < len(lits); i++ {
+			switch arg := lits[i]; {
 			case arg == "-f" || arg == "-s" || arg == "-w":
 				i++ // option value
 			case strings.HasPrefix(arg, "-") && arg != "-":

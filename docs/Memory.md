@@ -212,6 +212,53 @@ Verification ran on WSL2 Ubuntu with Go 1.26.12 and Bubblewrap. The uncached rac
 
 The live tmux run used Bash and a temporary home. `cd -`, nested pushes, `dirs`, two pops and `pwd` returned to the starting directory. The three Windows commands exited 127 and displayed `mkdir -p`, `cp -r` and `sha256sum` hints. All eleven commands had shell routes in the audit. Hint timings exclude process launch and terminal rendering. Native macOS and Git Bash were not exercised.
 
+### First-run setup, December 17, 2026
+
+Start with **`parry init`** from a shell or **`:setup`** in an open session.
+The two-line first-run welcome leaves the shell ready for input. It appears
+only without a user config or provider overrides. **0** saves `provider: none`
+and keeps commands, safety reviews and `??` available offline.
+
+- The [nine presets](../internal/llm/presets.go) reuse the existing connectors.
+  Choices 1–8 use vendor APIs. Choice 9 uses local Ollama. Local-only mode
+  limits setup to 9 and 0. Changing connectors drops the old provider's saved
+  model and URL. There is no automatic provider fallback.
+- Setup offers a clickable signup link and opens it only on explicit `o`.
+  Secret input is masked and bypasses history, completion and auditing.
+  Each test sends one fixed planning request with a 10-second deadline and
+  no real shell context. The proposal is discarded. Retry or replace the
+  key without reselecting the service. Successful setup reloads the CLI immediately.
+- Setup saves user settings in `config.yaml` and pasted keys in a separate
+  plaintext `credentials` file. Both use `0600` under the user's `0700` Parry
+  config directory. `base_url` is the spelling written by setup. Older
+  `api_base` settings still load. User policy stays separate from repository
+  policy. The CLI and daemon check each preset key's official HTTPS base
+  before retrieving a stored credential. Exported keys take priority.
+- OpenAI-compatible hosts other than `api.openai.com` get one
+  `json_object` retry after HTTP 400 on strict `json_schema`, with the
+  schema appended to the system prompt. Decoding is then unconstrained.
+  Replies still pass the local closed-schema check. llama-server never
+  falls back. Which real hosts need it is unverified (mock tests only).
+
+WSL2 Ubuntu verification used Go 1.26.12 and an isolated copy of the working
+Go sources. `go test -race -count=1 ./...` passed all 14 packages with tests.
+`go run ./eval` reported `offline: 25/25 cases passed`. Lint reported
+`0 issues.` and govulncheck reported `No vulnerabilities found.`
+
+| Check | Result |
+| --- | --- |
+| Static stripped Linux amd64 CLI | 8,831,138 bytes |
+| macOS arm64 CLI, cross-build only | 8,350,146 bytes |
+| Startup to first prompt with welcome, median / max of 30 | 5.602 / 8.269 ms |
+| Idle RSS, median / max of 30 | 9.668 / 9.852 MiB |
+
+The tmux checks used temporary homes. They covered masking and cancellation,
+an explicit browser request through a fake Windows opener, No AI across
+restart, local explanation and shell use, and switching from No AI to a
+loopback Ollama stub followed by a separate plan. Mock HTTP tests covered
+authentication failure, retry, credential reuse and session reload. No real
+cloud account, browser or native macOS session was used.
+
 ## 4a. Post-`v0.2` Backlog
 
 - **Bubble Tea v2 migration:** Stay on the deprecated `github.com/charmbracelet` v1 modules for `v0.2` (approved after Stage 4A). After `v0.2`, move to `charm.land/bubbletea/v2`, `lipgloss/v2` and `bubbles/v2`. This removes the init-time OSC 11 + DSR terminal query. Update TECH_STACK first, then re-measure startup.

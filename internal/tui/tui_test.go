@@ -33,6 +33,21 @@ func feed[M tea.Model](m M, msgs ...tea.Msg) M {
 	return model.(M)
 }
 
+func TestMaskedInputNeverRendersSecret(t *testing.T) {
+	m := newLine("API key › ", false, nil)
+	m.secret = true
+	m = feed(m, tea.WindowSizeMsg{Width: 14}, keys("hidden"), ctrlR, tea.KeyMsg{Type: tea.KeyUp}, tea.KeyMsg{Type: tea.KeyLeft})
+	for _, frame := range []lineModel{m, feed(m, enter), feed(m, ctrlC)} {
+		view := frame.View()
+		if frame.searching || strings.ContainsAny(view, "hidn") || strings.Count(view, "•") != 6 {
+			t.Error("key visible or mask missing")
+		}
+	}
+	if feed(m, enter).value() != "hidden" || !errors.Is(feed(m, ctrlC).err, ErrCanceled) {
+		t.Error("masked input submit or cancel failed")
+	}
+}
+
 func TestFuzzy(t *testing.T) {
 	for _, tc := range []struct {
 		q, s string

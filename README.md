@@ -4,7 +4,13 @@ Run familiar shell commands and ask for help in plain English at the same prompt
 
 Inspect a proposed command, its flags and its likely targets before approving it.
 
-Start with a local model, or use the shell, policy checks and previews without one.
+**Start with `parry init` or type `:setup` inside Parry.** Choose a cloud API,
+local Ollama, or **0** for shell commands, safety checks and `??` explanations
+offline. You can also start typing commands immediately. No Ollama installation
+or model download is required.
+
+The setup menu is in the [current source build](docs/GETTING_STARTED.md#install-with-go).
+The v0.4.0 archive predates this feature.
 
 ## v0.4.0 measurements
 
@@ -53,15 +59,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\contrib\windows-termin
 
 ## AI provider setup
 
-With [Ollama](https://ollama.com/download) running locally, use a second terminal.
+From your regular shell, run
 
 ```sh
-ollama pull qwen2.5-coder:7b
-parry --guard --local-only
+parry init
+parry --guard
 ```
 
-[Set up Ollama, llama-server or a cloud provider](docs/GETTING_STARTED.md#ai-provider-setup).
-Cloud use requires explicit selection. A failed local request stays local.
+The [setup menu](docs/GETTING_STARTED.md#ai-provider-setup) offers Gemini, OpenRouter,
+OpenAI, Claude, DeepSeek, Qwen, NVIDIA NIM, Kimi and local Ollama. Paste a key
+at the masked prompt or press Enter to use an exported one. Parry tests the
+connection with one sample request. Pasted keys go in a separate private
+`credentials` file (`0600`). A failed local request stays local.
 
 ## First two minutes
 

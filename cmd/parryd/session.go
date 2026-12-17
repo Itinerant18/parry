@@ -188,6 +188,9 @@ func (s *session) review(cmd, route string) (*review, *rpcError) {
 }
 
 func (s *session) plan(ctx context.Context, prompt string) (any, *rpcError) {
+	if s.client == nil {
+		return nil, &rpcError{-32003, core.ErrNoAI.Error()}
+	}
 	s.intent = prompt
 	plan, err := s.client.PlanCommand(ctx, prompt, s.env())
 	if err != nil {
@@ -247,7 +250,7 @@ func (s *session) selectTargets(raw json.RawMessage) (any, *rpcError) {
 }
 
 func (s *session) diagnose(ctx context.Context) (any, *rpcError) {
-	if s.failed == nil || s.attempts >= 2 {
+	if s.client == nil || s.failed == nil || s.attempts >= 2 {
 		return nil, &rpcError{-32004, "No eligible failed AI command"}
 	}
 	req := *s.failed

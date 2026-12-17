@@ -28,6 +28,7 @@ type lineModel struct {
 	cur       int             // cursor index into buf
 	width     int             // terminal columns; 0 until the first WindowSizeMsg
 	idle      bool            // the main prompt: Ctrl+C clears instead of canceling
+	secret    bool            // mask every frame, including submit and cancel
 	load      func() []string // history, loaded on the first Ctrl+R only
 	history   []string        // oldest first
 	searching bool
@@ -360,7 +361,11 @@ func (m lineModel) render(cursor bool) string {
 	for i := range n {
 		ch := " "
 		if i < len(m.buf) {
-			ch = string(m.buf[i])
+			if m.secret {
+				ch = "•"
+			} else {
+				ch = string(m.buf[i])
+			}
 		}
 		w := lipgloss.Width(ch)
 		if m.width > 0 && col+w > m.width {
@@ -386,6 +391,14 @@ func ReadLine(prompt string, idle bool, history func() []string) (string, error)
 		drainInput()
 	}
 	return run(newLine(prompt, idle, history))
+}
+
+// ReadSecret has no history, completion, route tag or cooked-mode fallback.
+func ReadSecret(prompt string) (string, error) {
+	drainInput()
+	m := newLine(prompt, false, nil)
+	m.secret = true
+	return run(m)
 }
 
 // ReadPrompt reads the main prompt line with history recall, Tab

@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strings"
 
+	"github.com/Itinerant18/parry/internal/core"
 	"github.com/Itinerant18/parry/internal/exec"
 	"github.com/Itinerant18/parry/internal/redact"
 	"github.com/Itinerant18/parry/internal/safety"
@@ -60,6 +61,10 @@ func (s *session) machine(prompt string, out io.Writer) int {
 
 func (s *session) machineDecide(prompt string) (machineResult, int) {
 	r := machineResult{Decision: "planner_error"}
+	if s.client == nil {
+		r.Reason = core.ErrNoAI.Error()
+		return r, exitPlannerError
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	plan, err := s.client.PlanCommand(ctx, redact.Scrub(prompt), s.env())
