@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Parry</title>
+  <desc id="desc">A terminal prompt protected by a shield, representing safe command execution.</desc>
+  <defs>
+    <linearGradient id="bg" x1="64" y1="40" x2="448" y2="472" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#172554"/>
+      <stop offset="1" stop-color="#0B1220"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="132" y1="124" x2="382" y2="390" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67E8F9"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <path d="M256 76 398 132v112c0 96-57 156-142 192-85-36-142-96-142-192V132L256 76Z"
+        fill="#0F766E" fill-opacity=".12" stroke="url(#accent)" stroke-width="20" stroke-linejoin="round"/>
+  <path d="m190 206 62 50-62 50" fill="none" stroke="#F8FAFC" stroke-width="25" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M278 306h54" fill="none" stroke="#67E8F9" stroke-width="25" stroke-linecap="round"/>
+  <path d="m302 156 25 20 42-47" fill="none" stroke="#2DD4BF" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
