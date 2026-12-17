@@ -37,4 +37,4 @@ func unsafeConfig(path string, _ os.FileInfo) bool {
 	}
 	return f.Close() != nil
 }
-func privateTemp(f *os.File) error { return winprivate.CheckTemp(f) }
+func createPrivateTemp(dir string) (*os.File, error) { return winprivate.Temp(dir) }

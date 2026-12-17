@@ -113,14 +113,12 @@ func SaveSetup(u User, key string) error {
 // Write and close a 0600 sibling before the atomic rename. A partial write
 // must never truncate the existing file or expose a key via a temporary file.
 func replacePrivate(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".parry-*")
+	f, err := createPrivateTemp(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	if err = privateTemp(f); err == nil {
-		_, err = f.Write(data)
-	}
+	_, err = f.Write(data)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}

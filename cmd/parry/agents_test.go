@@ -81,10 +81,8 @@ func TestCheck(t *testing.T) {
 
 func TestAgentPolicy(t *testing.T) {
 	dir := agentHome(t)
-	for _, d := range []string{".git", "parry"} {
-		if err := os.Mkdir(d, 0700); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
 	}
 	if err := config.SaveSetup(config.User{ReadOnly: true, Policy: config.Policy{ReadOnlyTools: []string{"trustedtool"}}}, ""); err != nil {
 		t.Fatal(err)
@@ -102,6 +100,9 @@ func TestAgentPolicy(t *testing.T) {
 	}
 	if a := checkDecision("repotool", dir, false, false); a.Decision != "ask" || a.RiskTier != "MUTATING" {
 		t.Fatal(a)
+	}
+	if err := config.SaveSetup(config.User{}, ""); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(config.UserPath(), []byte("read_only: invalid"), 0600); err != nil {
 		t.Fatal(err)

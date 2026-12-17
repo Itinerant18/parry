@@ -25,10 +25,16 @@ func env(t *testing.T) string {
 
 func write(t *testing.T, path, body string, mode os.FileMode) {
 	t.Helper()
+	if filepath.Base(path) == ".parry.yaml" {
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if err := privateDir(filepath.Dir(path)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+	if err := replacePrivate(path, []byte(body)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(path, mode); err != nil {

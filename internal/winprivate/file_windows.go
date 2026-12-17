@@ -3,31 +3,62 @@
 package winprivate
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-func open(path string, dir, create bool) (*os.File, error) {
+// Elevated Windows tokens can default ownership to Administrators. Set
+// the account SID and protected ACL at creation, including for temporary
+// siblings, so the same strict owner check works for every launch.
+func privateDescriptor(sid *windows.SID, dir bool) (*windows.SECURITY_DESCRIPTOR, error) {
+	inherit := ""
+	if dir {
+		inherit = "OICI"
+	}
+	owner := sid.String()
+	return windows.SecurityDescriptorFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;" + owner + ")")
+}
+
+func open(path string, dir bool, mode uint32) (*os.File, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
 	flags := uint32(windows.FILE_FLAG_OPEN_REPARSE_POINT)
-	access, mode := uint32(windows.GENERIC_READ), uint32(windows.OPEN_EXISTING)
-	if dir {
-		flags |= windows.FILE_FLAG_BACKUP_SEMANTICS
-	}
+	access := uint32(windows.GENERIC_READ)
+	create := mode != windows.OPEN_EXISTING
+	var sa *windows.SecurityAttributes
 	if create {
-		access |= windows.WRITE_DAC
-		if !dir {
-			access |= windows.FILE_APPEND_DATA
-			mode = windows.OPEN_ALWAYS
+		user, err := windows.GetCurrentProcessToken().GetTokenUser()
+		if err != nil {
+			return nil, err
 		}
+		sd, err := privateDescriptor(user.User.Sid, dir)
+		if err != nil {
+			return nil, err
+		}
+		sa = &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+		access |= windows.WRITE_DAC
 	}
-	h, err := windows.CreateFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, mode, flags, 0)
+	if dir {
+		if create {
+			if err := windows.CreateDirectory(p, sa); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+				return nil, &os.PathError{Op: "mkdir", Path: path, Err: err}
+			}
+		}
+		flags |= windows.FILE_FLAG_BACKUP_SEMANTICS
+		mode = windows.OPEN_EXISTING
+	} else if mode == windows.OPEN_ALWAYS {
+		access |= windows.FILE_APPEND_DATA
+	} else if mode == windows.CREATE_NEW {
+		access |= windows.GENERIC_WRITE
+	}
+	h, err := windows.CreateFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, sa, mode, flags, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -46,7 +77,7 @@ func check(h windows.Handle, dir, restrict bool) error {
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
 		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != dir || (!dir && info.NumberOfLinks != 1) {
-		return errors.New("private storage requires an single-link regular file or real directory")
+		return errors.New("private storage requires a single-link regular file or real directory")
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -66,11 +97,7 @@ func check(h windows.Handle, dir, restrict bool) error {
 		if ownerOnly(sd, owner, dir) {
 			return nil
 		}
-		inherit := ""
-		if dir {
-			inherit = "OICI"
-		}
-		private, err := windows.SecurityDescriptorFromString("D:P(A;" + inherit + ";FA;;;" + owner.String() + ")")
+		private, err := privateDescriptor(owner, dir)
 		if err != nil {
 			return err
 		}
@@ -126,19 +153,23 @@ func ownerOnly(sd *windows.SECURITY_DESCRIPTOR, owner *windows.SID, dir bool) bo
 }
 
 func Directory(path string, create bool) error {
+	mode := uint32(windows.OPEN_EXISTING)
 	if create {
-		if err := os.MkdirAll(path, 0700); err != nil {
+		mode = windows.OPEN_ALWAYS
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
 	}
-	f, err := open(path, true, create)
+	f, err := open(path, true, mode)
 	if err != nil {
 		return err
 	}
 	return f.Close()
 }
-func Read(path string) (*os.File, error)   { return open(path, false, false) }
-func Append(path string) (*os.File, error) { return open(path, false, true) }
+func Read(path string) (*os.File, error)   { return open(path, false, windows.OPEN_EXISTING) }
+func Append(path string) (*os.File, error) { return open(path, false, windows.OPEN_ALWAYS) }
 
-// Temp files inherit the private directory ACL. Verify before writing data.
-func CheckTemp(f *os.File) error { return check(windows.Handle(f.Fd()), false, false) }
+// Temp creates a private sibling without opening an existing name.
+func Temp(dir string) (*os.File, error) {
+	return open(filepath.Join(dir, ".parry-"+rand.Text()), false, windows.CREATE_NEW)
+}

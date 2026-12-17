@@ -21,6 +21,20 @@ func TestWindowsSetupACL(t *testing.T) {
 			if err := SaveSetup(u, key); err != nil {
 				t.Fatal(err)
 			}
+			account, err := windows.GetCurrentProcessToken().GetTokenUser()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, created := range []string{dir, path, filepath.Join(dir, "credentials")} {
+				info, e := windows.GetNamedSecurityInfo(created, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+				if e != nil {
+					t.Fatal(e)
+				}
+				owner, _, e := info.Owner()
+				if e != nil || owner == nil || !owner.Equals(account.User.Sid) {
+					t.Fatalf("incorrect owner for %s: %v", created, e)
+				}
+			}
 			data, err := os.ReadFile(path)
 			if err != nil || bytes.Contains(data, []byte(key)) {
 				t.Fatal("unsafe config", err)
