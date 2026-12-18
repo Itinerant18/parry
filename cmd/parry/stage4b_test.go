@@ -413,6 +413,37 @@ func TestPostRunVerification(t *testing.T) {
 
 // --- Persistent PTY gating ---
 
+func TestPowerShellOnlyForRawReadWriteCommands(t *testing.T) {
+	f := setup(t, "y\n")
+	var shared []string
+	f.rawPowerShell = func(_ context.Context, cmd, cwd string, timeout time.Duration) exec.Result {
+		if timeout != f.timeout {
+			t.Errorf("worker timeout = %v", timeout)
+		}
+		shared = append(shared, cmd)
+		return exec.Result{NewCWD: cwd}
+	}
+	f.handleShellCommand("echo hello", "echo hello", "shell", "")
+	for _, cmd := range []string{"python", "node", "vim", "ssh example"} {
+		f.handleShellCommand(cmd, cmd, "shell", "")
+	}
+	f.handleShellCommand("ls", "ls", "ai", "")
+	f.readOnly = true
+	f.handleShellCommand("ls", "ls", "shell", "")
+	if !slices.Equal(shared, []string{"echo hello"}) || len(f.launches) != 6 || !f.launches[5].readonly {
+		t.Fatalf("shared = %q, isolated = %+v", shared, f.launches)
+	}
+	f.readOnly = false
+	a := f.grant("shell", "ls", false, f.analyze("ls", false))
+	if f.usePowerShell(a, true) {
+		t.Fatal("capture routed to PowerShell session")
+	}
+	f.guarded = true
+	if f.usePowerShell(a, false) {
+		t.Fatal("guard routed to PowerShell session")
+	}
+}
+
 func TestPTYOnlyForRawReadWriteCommands(t *testing.T) {
 	var ptyRuns []string
 	f := setup(t, "y\ny\nCONFIRM\n")

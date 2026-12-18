@@ -1,11 +1,39 @@
 package shell
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
+
+func TestPowerShell7WinsEvenWhenLegacyIsFirstOnPath(t *testing.T) {
+	legacy, modern := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", legacy+";"+modern)
+	want := filepath.Join(modern, "pwsh.exe")
+	for _, path := range []string{filepath.Join(legacy, "powershell.exe"), want} {
+		if err := os.WriteFile(path, []byte("image"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Path(); got != want {
+		t.Fatalf("selected %q, want %q", got, want)
+	}
+}
+
+func TestStorePowerShellAlias(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "pwsh.exe")
+	data := make([]byte, 12)
+	binary.LittleEndian.PutUint32(data, 0x8000001b)
+	for _, u := range utf16.Encode([]rune("Microsoft.PowerShell_8wekyb3d8bbwe\x00app\x00" + target + "\x00")) {
+		data = binary.LittleEndian.AppendUint16(data, u)
+	}
+	if aliasTarget(data) != target || aliasTarget(data[:len(data)-2]) != "" || aliasTarget(data[:4]) != "" {
+		t.Fatal("unexpected alias target or accepted truncated reparse data")
+	}
+}
 
 func TestWindowsShellOrder(t *testing.T) {
 	dir := t.TempDir()

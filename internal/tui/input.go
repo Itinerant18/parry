@@ -23,19 +23,20 @@ const maxLine = 8192
 // wl-copy and cost ~576 ms per launch on WSL (Windows PATH entries on 9p),
 // breaking the <15 ms startup budget. Add clipboard yank if users ask.
 type lineModel struct {
-	prompt    string
-	buf       []rune
-	cur       int             // cursor index into buf
-	width     int             // terminal columns; 0 until the first WindowSizeMsg
-	idle      bool            // the main prompt: Ctrl+C clears instead of canceling
-	secret    bool            // mask every frame, including submit and cancel
-	load      func() []string // history, loaded on the first Ctrl+R only
-	history   []string        // oldest first
-	searching bool
-	query     string
-	hit       int // index into history, -1 when nothing matches
-	done      bool
-	err       error
+	prompt     string
+	buf        []rune
+	cur        int             // cursor index into buf
+	width      int             // terminal columns; 0 until the first WindowSizeMsg
+	idle       bool            // the main prompt: Ctrl+C clears instead of canceling
+	pasteBreak bool            // a pasted newline at a console read boundary
+	secret     bool            // mask every frame, including submit and cancel
+	load       func() []string // history, loaded on the first Ctrl+R only
+	history    []string        // oldest first
+	searching  bool
+	query      string
+	hit        int // index into history, -1 when nothing matches
+	done       bool
+	err        error
 
 	// Up/Down recall: pos indexes history (len = the draft line), -1 until
 	// the first recall; draft keeps the line that was being typed.
@@ -135,6 +136,14 @@ func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
+	// Paste is text even if a backend labels the event Enter, Tab or a
+	// shortcut. Never let a paste answer an approval or submit a secret.
+	if key.Paste {
+		key.Type = tea.KeyRunes
+	}
+	if key.Type != tea.KeyRunes && key.Type != tea.KeySpace {
+		m.pasteBreak = false
+	}
 	if m.searching {
 		return m.updateSearch(key)
 	}
@@ -218,12 +227,32 @@ func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// insert adds typed or pasted runes at the cursor. Control characters
-// (pasted newlines, escapes) are dropped: one line is one command.
+// Join pasted commands into one editable line. Defer a separator until
+// more text arrives, even across reads. A trailing clipboard newline
+// alone must not change routing or act like Enter.
 func (m *lineModel) insert(rs []rune) {
-	clean := make([]rune, 0, len(rs))
+	clean := make([]rune, 0, min(len(rs), maxLine))
 	for _, r := range rs {
-		if !unicode.IsControl(r) {
+		if len(clean) >= maxLine-len(m.buf) {
+			break
+		}
+		switch {
+		case r == '\r' || r == '\n':
+			m.pasteBreak = m.idle && !m.secret && m.cur+len(clean) > 0
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			continue
+		default:
+			if m.pasteBreak {
+				prev := clean
+				if len(prev) == 0 {
+					prev = m.buf[:m.cur]
+				}
+				if prev[len(prev)-1] != ';' {
+					clean = append(clean, ';')
+				}
+				clean = append(clean, ' ')
+				m.pasteBreak = false
+			}
 			clean = append(clean, r)
 		}
 	}
@@ -262,7 +291,7 @@ func (m lineModel) updateSearch(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.hit = m.find(len(m.history) - 1)
 		}
 	case tea.KeyRunes, tea.KeySpace:
-		m.query += string(key.Runes)
+		m.query += Sanitize(string(key.Runes))
 		m.hit = m.find(len(m.history) - 1)
 	}
 	return m, nil
@@ -407,7 +436,7 @@ func ReadSecret(prompt string) (string, error) {
 func ReadPrompt(o LineOptions) (string, error) { return run(newPrompt(o)) }
 
 func run(m lineModel) (string, error) {
-	res, err := tea.NewProgram(m).Run()
+	res, err := runEditor(m)
 	if err != nil {
 		return "", err
 	}

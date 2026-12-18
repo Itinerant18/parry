@@ -39,9 +39,10 @@ if ($AddToPath -or $ContextMenu) {
         # Edit the registry value directly so %VAR% entries stay expandable.
         $envKey = Get-Item 'HKCU:\Environment'
         $path = $envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        $kind = if ($path) { $envKey.GetValueKind('Path') } else { 'ExpandString' }
         if (($path -split ';') -notcontains $programs) {
             $new = if ($path) { $path.TrimEnd(';') + ';' + $programs } else { $programs }
-            Set-ItemProperty -Path 'HKCU:\Environment' -Name Path -Value $new -Type ExpandString
+            Set-ItemProperty -Path 'HKCU:\Environment' -Name Path -Value $new -Type $kind
         }
         # Tell Explorer the environment changed so the address bar sees the new PATH.
         Add-Type -Namespace Parry -Name Native -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Auto, SetLastError=true)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w, string l, uint f, uint t, out UIntPtr r);'

@@ -14,7 +14,7 @@ import (
 // command, so enabling it costs nothing at startup.
 func (s *session) setPTY(on bool) {
 	if on && runtime.GOOS == "windows" {
-		fmt.Println(tui.Warn("Persistent PTY mode is unavailable on Windows. Commands run in fresh processes."))
+		fmt.Println(tui.Warn("Persistent PTY mode is unavailable on Windows."))
 		return
 	}
 	if s.ptyShell != nil {

@@ -34,6 +34,9 @@ func (m pickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = min(msg.Width, MaxWidth), msg.Height
 	case tea.KeyMsg:
+		if msg.Paste {
+			return m, nil
+		}
 		switch msg.String() {
 		case "up", "k":
 			m.cursor = max(m.cursor-1, 0)
@@ -133,7 +136,7 @@ func (m pickerModel) Selected() []int {
 func Pick(header string, rows []string, preselected []bool) ([]int, error) {
 	// Keys pressed while Phase 1 ran must not move or toggle unseen rows.
 	drainInput()
-	res, err := tea.NewProgram(newPicker(header, rows, preselected)).Run()
+	res, err := runEditor(newPicker(header, rows, preselected))
 	if err != nil {
 		return nil, err
 	}

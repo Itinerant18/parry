@@ -64,6 +64,8 @@ type session struct {
 	ptyMode  bool
 	pty      func(context.Context, string, string, time.Duration) exec.Result
 	ptyShell *exec.PTYShell
+	// rawPowerShell is installed only for unguarded Windows REPLs.
+	rawPowerShell func(context.Context, string, string, time.Duration) exec.Result
 	// help returns `<binary> --help` text for explain grounding.
 	help map[string]string
 	// lookPath resolves binaries for explain and the no-LLM fast path.
@@ -135,7 +137,7 @@ func main() {
 	provider := flag.String("provider", "", "AI provider: "+llm.Providers+" or none (PARRY_PROVIDER; default ollama)")
 	model := flag.String("model", "", "Model name (PARRY_MODEL)")
 	apiBase := flag.String("api-base", "", "Provider API base URL (PARRY_API_BASE)")
-	timeoutSec := flag.Int("timeout", 30, "Timeout in seconds for AI-generated commands")
+	timeoutSec := flag.Int("timeout", 30, "Timeout in seconds for AI commands and Windows PowerShell worker commands")
 	autoRead := flag.Bool("auto-read", false, "Auto-run READ_ONLY AI commands inside the OS kernel sandbox (disabled without one)")
 	prompt := flag.String("p", "", "Non-interactive machine mode: plan this prompt (requires --json)")
 	jsonOut := flag.Bool("json", false, "Print one JSON result object for -p")
@@ -267,6 +269,9 @@ func main() {
 		return
 	}
 	s.scanner, s.tty = bufio.NewScanner(os.Stdin), tui.Interactive()
+	if closeShell := s.initPowerShell(); closeShell != nil {
+		defer closeShell()
+	}
 	if s.tty {
 		s.pick = tui.Pick
 	}
@@ -336,6 +341,9 @@ func (s *session) printBanner() {
 	}
 	if s.ptyMode {
 		fmt.Println(tui.Warn("  ! PTY shell: raw [RW] commands share env/aliases; the AST checks the text, not alias expansions"))
+	}
+	if s.rawPowerShell != nil {
+		fmt.Println(tui.Warn("  Raw [RW] commands share PowerShell state. Static checks cannot see function or alias expansions."))
 	}
 }
 
@@ -611,7 +619,7 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 			return false
 		}
 		timeout := s.timeout
-		if route == "shell" {
+		if route == "shell" && !s.usePowerShell(a, false) {
 			timeout = 0
 		}
 		res, err := s.execute(a, cmd, timeout, false)

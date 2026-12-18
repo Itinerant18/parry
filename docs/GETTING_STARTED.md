@@ -283,7 +283,15 @@ icon under `~/.local/share`. Add `--file-manager` for a Nautilus script and a
 Dolphin service menu. Use `--uninstall` to remove everything.
 
 Commands use `pwsh.exe`, then Windows PowerShell, then `cmd.exe` in order of
-availability. PowerShell runs with `-NoProfile`. Commands start fresh processes.
+availability. PowerShell runs with `-NoProfile`. Raw `[RW]` commands share one
+PowerShell session, so you can enter `$x = "hello"` and then `echo $x` on the
+next line. Static checks cannot see how functions and aliases expand.
+Ctrl+C during a command or a timeout (`--timeout`, default 30 seconds) resets
+the worker and clears its variables. AI commands, `:ro`, `--guard` and agent
+tools stay isolated. Use `!` to force a custom function call onto the shell route.
+
+In Windows Terminal, a bracketed paste joins command lines with `;` for
+review. Press Enter to submit the edited line.
 Parry keeps the directory and stack for standalone commands such as
 `cd "C:\Program Files"`, `pushd ..`, `dirs`, `popd` and `cd -`. Interactive tools
 use the console directly. Persistent `:pty` and `--pty` are unavailable.
@@ -650,7 +658,7 @@ model: qwen2.5-coder:7b              # Omit to follow the selected provider's de
 base_url: http://127.0.0.1:11434     # Older api_base spelling is also accepted
 api_key_env: ""                      # Variable name only, e.g. OPENAI_API_KEY
 local_only: false                    # true restricts model transport to loopback
-timeout: 30                          # Seconds for generated commands, 0 uses 30, maximum 3600
+timeout: 30                          # Seconds for AI and Windows PowerShell worker commands, maximum 3600
 read_only: false                     # Start the CLI in RO when true, lock the daemon to RO
 auto_read: false                     # Automatic sandboxed reads for eligible AI proposals
 pty: false                           # Persistent Bash for ordinary raw RW commands
@@ -701,7 +709,7 @@ can override YAML with `=false`. A configured `local_only: true` remains enforce
 | `--read-only` | Off | Start read-only. Use `:rw` to switch in the CLI. |
 | `--auto-read` | Off | Permit eligible reads after the sandbox probe succeeds. |
 | `--pty` | Off | Use persistent Bash. If configured, pass `--pty=false` with `--guard`. |
-| `--timeout` | 30 seconds | Positive integer for generated commands. Raw shell commands have no Parry timeout. |
+| `--timeout` | 30 seconds | Positive integer for generated commands and raw commands in the Windows PowerShell worker. |
 | `-p` and `--json` | Off | Submit one nonempty request in machine mode. |
 | `--version`, `--help` | — | Print the version or flag list and exit. |
 

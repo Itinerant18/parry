@@ -54,6 +54,13 @@ func (s *session) execute(a *approval, cmd string, timeout time.Duration, quiet 
 		}
 		run = s.capture
 	}
+	if s.usePowerShell(a, quiet) {
+		res := s.rawPowerShell(context.Background(), cmd, s.cwd, timeout)
+		if res.Canceled || res.TimedOut {
+			fmt.Println(tui.Warn("PowerShell stopped. The next raw command starts a new session."))
+		}
+		return res, nil
+	}
 	if s.usePTY(a, v) {
 		res := s.pty(context.Background(), cmd, s.cwd, timeout)
 		if s.tty {
@@ -65,6 +72,13 @@ func (s *session) execute(a *approval, cmd string, timeout time.Duration, quiet 
 		return res, nil
 	}
 	return run(context.Background(), cmd, s.cwd, sandboxed, timeout), nil
+}
+
+// Never let session functions or aliases affect an approved AI command,
+// a probe, a guarded run or an interactive console handoff.
+func (s *session) usePowerShell(a *approval, quiet bool) bool {
+	return s.rawPowerShell != nil && !quiet && !s.guarded && !s.readOnly &&
+		a.Route() == "shell" && !a.Sandboxed() && !exec.WantsTTY(a.Command())
 }
 
 // refuse reports a consumption failure. It is never silent: the command did

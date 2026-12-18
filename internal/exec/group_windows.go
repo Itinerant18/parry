@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -100,7 +101,60 @@ func startGroup(c *exec.Cmd) (stop, closeGroup func(), err error) {
 		_ = c.Wait()
 		return nil, nil, err
 	}
-	return func() { _ = windows.TerminateJobObject(job, 130) }, closeGroup, nil
+	return func() {
+		if strings.EqualFold(filepath.Base(c.Path), "pwsh.exe") {
+			attachPowerShellChildren(job, uint32(c.Process.Pid))
+		}
+		_ = windows.TerminateJobObject(job, 130)
+	}, closeGroup, nil
+}
+
+// Store PowerShell can spawn native processes outside the inherited job.
+// At teardown, include live descendants before terminating the job. A
+// snapshot alone isn't authoritative: pin each parent, check its job and
+// creation time, and verify each child's current parent via its handle.
+func attachPowerShellChildren(job windows.Handle, root uint32) {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return
+	}
+	defer func() { _ = windows.CloseHandle(snap) }()
+	children := make(map[uint32][]uint32)
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		children[e.ParentProcessID] = append(children[e.ParentProcessID], e.ProcessID)
+	}
+	inJob := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+	var visit func(uint32, uint32, int64)
+	visit = func(pid, parent uint32, since int64) {
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
+		if err != nil {
+			return
+		}
+		defer func() { _ = windows.CloseHandle(h) }()
+		var created, exited, kernel, user windows.Filetime
+		if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil || created.Nanoseconds() < since {
+			return
+		}
+		var member int32
+		if ok, _, _ := inJob.Call(uintptr(h), uintptr(job), uintptr(unsafe.Pointer(&member))); ok == 0 {
+			return
+		}
+		if member == 0 {
+			var info windows.PROCESS_BASIC_INFORMATION
+			if parent == 0 || windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil) != nil ||
+				info.InheritedFromUniqueProcessId != uintptr(parent) || windows.AssignProcessToJobObject(job, h) != nil {
+				return
+			}
+		}
+		next := children[pid]
+		delete(children, pid)
+		for _, child := range next {
+			visit(child, pid, created.Nanoseconds())
+		}
+	}
+	visit(root, 0, 0)
 }
 
 func attachAndResume(job windows.Handle, pid uint32) error {

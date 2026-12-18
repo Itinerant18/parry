@@ -227,12 +227,48 @@ func TestLineEditing(t *testing.T) {
 	}
 	// Pasted control characters never reach the line.
 	m = feed(newLine("> ", true, nil), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ls\n\x1b[2Jrm"), Paste: true})
-	if m.value() != "ls[2Jrm" {
+	if m.value() != "ls; [2Jrm" {
 		t.Fatalf("paste: %q", m.value())
 	}
 	m = feed(newLine("> ", true, nil), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(strings.Repeat("x", maxLine+10))})
 	if len(m.buf) != maxLine {
 		t.Fatalf("line length %d not bounded", len(m.buf))
+	}
+}
+
+func TestMultilinePaste(t *testing.T) {
+	for _, parts := range [][]string{{"echo one\r\n", "echo two"}, {"echo one", "\r\necho two"}, {"echo one\r", "\n", "echo two"}} {
+		m := newPrompt(LineOptions{})
+		for _, part := range parts {
+			m = feed(m, tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune(part)})
+		}
+		if m.done || m.value() != "echo one; echo two" {
+			t.Fatalf("split paste %q produced %q", parts, m.value())
+		}
+	}
+	for _, sep := range []string{"\n", "\r", "\r\n"} {
+		paste := tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("$key = \"abc\"" + sep + "$res = 123" + sep)}
+		m := feed(newPrompt(LineOptions{}), paste)
+		if m.done || m.value() != "$key = \"abc\"; $res = 123" || m.cur != len(m.buf) {
+			t.Fatalf("paste %q: %q done=%t", sep, m.value(), m.done)
+		}
+		if !feed(m, enter).done {
+			t.Fatal("explicit Enter did not submit")
+		}
+		paste.Runes = []rune("y" + sep)
+		pastedEnter := tea.KeyMsg{Type: tea.KeyEnter, Paste: true, Runes: []rune(sep)}
+		for _, secret := range []bool{false, true} {
+			answer := newLine("", false, nil)
+			answer.secret = secret
+			answer = feed(answer, paste, pastedEnter)
+			if answer.done || answer.value() != "y" || secret && strings.Contains(answer.View(), "y") {
+				t.Fatal("paste submitted, corrupted or revealed an answer")
+			}
+		}
+		picker := feed(newPicker("", []string{"a"}, nil), tea.KeyMsg{Type: tea.KeySpace, Paste: true}, pastedEnter)
+		if picker.done || len(picker.Selected()) != 0 {
+			t.Fatal("paste changed the picker")
+		}
 	}
 }
 
