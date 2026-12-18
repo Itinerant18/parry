@@ -1,5 +1,22 @@
 # parry
 
+**macOS & Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Itinerant18/parry/master/install.sh | sh
+```
+
+**Windows (PowerShell 5.1 or 7+)**
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/Itinerant18/parry/master/install.ps1 | Invoke-Expression
+```
+
+Run the command for your system in a regular terminal. Both installers verify
+the latest release against `checksums.txt` (SHA-256) and install for your user
+on amd64 or arm64. No admin rights, Node, Go or Python required.
+[Review the scripts or pin a version](docs/GETTING_STARTED.md#install).
+
 Run familiar shell commands and ask for help in plain English at the same prompt.
 
 Inspect a proposed command, its flags and its likely targets before approving it.
@@ -31,7 +48,7 @@ Startup uses piped input with OS caches intact. It excludes model loading.
 
 ## Install
 
-[Download v0.6.0 and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/tag/v0.6.0) or follow the guide for your system.
+For manual installation, [download the latest release and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/latest) or follow the guide for your system.
 
 | Platform | Start here |
 | --- | --- |
@@ -47,8 +64,9 @@ parry preview --json 'touch report.txt'
 
 ### Windows Terminal desktop setup
 
-Download and extract the native Windows ZIP, or build from this checkout in
-PowerShell with Go 1.25 or newer.
+The one-line installer offers a **parry (native)** profile with the Concept B
+icon. Restart Windows Terminal to see it. To build from a checkout instead,
+use PowerShell with Go 1.25 or newer.
 
 ```powershell
 $env:CGO_ENABLED = '0'
@@ -66,7 +84,7 @@ Omit both arguments for the existing WSL2 profile. [See the setup guide](docs/GE
 `parry --dir <folder>` starts in that folder, and the tab or window title shows
 `parry — <folder>` and follows `cd`. Per-user, no admin rights:
 
-- **Windows:** `.\contrib\windows-terminal\install.ps1 -AddToPath -Executable .\parry.exe`, then type `parry` in any File Explorer address bar and press Enter. Add `-ContextMenu` for a right-click **Open in Parry** (`-UninstallContextMenu` removes it).
+- **Windows:** After the one-line install, type `parry` in any File Explorer address bar and press Enter. For a manual build or the **Open in Parry** context menu, see [the Windows instructions](docs/GETTING_STARTED.md#open-a-folder-in-parry).
 - **macOS:** `sh contrib/macos/install-macos.sh` adds a Finder Quick Action.
 - **Linux:** `sh contrib/linux/install-linux.sh` adds a launcher and icon; `--file-manager` adds Nautilus and Dolphin right-click entries.
 

@@ -1,5 +1,22 @@
 # Getting started with Parry
 
+**macOS & Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Itinerant18/parry/master/install.sh | sh
+```
+
+**Windows (PowerShell 5.1 or 7+)**
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/Itinerant18/parry/master/install.ps1 | Invoke-Expression
+```
+
+Run the command for your system in a regular terminal. Both installers verify
+the latest release against `checksums.txt` (SHA-256) and install for your user
+on amd64 or arm64. No admin rights, Node, Go or Python required.
+See [installation details and version pinning](#install).
+
 Type a command or ask a question in the same terminal. Review what the model proposes before it runs.
 Start with `--guard` if you want the same review for writes you type yourself.
 
@@ -7,8 +24,7 @@ Start with `--guard` if you want the same review for writes you type yourself.
 or `:setup` inside Parry. [Pick a provider](#ai-provider-setup) or choose **0**
 to stay offline. Shell commands work immediately, even if you skip setup.
 
-This guide covers the [v0.6.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.6.0),
-which includes `parry init`, `:setup`, the WSL2 profile and native Windows CLI archives.
+The manual download examples use [v0.6.0](https://github.com/Itinerant18/parry/releases/tag/v0.6.0).
 See the [v0.4.0 measured results](../README.md#v040-measurements).
 
 [Install](#install) · [Providers](#ai-provider-setup) · [First two minutes](#first-two-minutes) ·
@@ -16,8 +32,28 @@ See the [v0.4.0 measured results](../README.md#v040-measurements).
 
 ## Install
 
-Use a regular terminal for the installation commands. The examples use Bash or zsh except where marked PowerShell.
-Choose **one** installation method. You can run shell commands, explain flags and preview file changes before installing a model.
+The commands above run [install.sh](../install.sh) or [install.ps1](../install.ps1)
+directly from `master`. Review the script first if you prefer. The checksum
+covers the release archive. The installer stops before extraction if the
+matching entry is missing, duplicated or incorrect.
+
+- **macOS and Linux** use `curl`, `tar` and either `sha256sum` or `shasum`.
+  The installer puts `parry` and `parryd` in `~/.local/bin` and leaves the daemon
+  stopped. If prompted, run `export PATH="$HOME/.local/bin:$PATH"` in your shell.
+  See [first launch](#first-launch) to make this permanent.
+- **Windows** installs `parry.exe` in `%LOCALAPPDATA%\Programs\parry` and updates
+  your user PATH. Type `parry` in a File Explorer address bar to start there.
+  Accept the optional profile and restart Windows Terminal to see **parry (native)**
+  with the Concept B icon. For unattended installs, set `$env:PARRY_PROFILE = '1'`
+  to add the profile or `'0'` to skip it.
+
+To pin a release, set `PARRY_VERSION` in the shell that runs the installer.
+For example, replace the final `| sh` with `| PARRY_VERSION=v0.6.1 sh` on macOS
+or Linux. On Windows, run `$env:PARRY_VERSION = 'v0.6.1'` before the install
+command. To upgrade, close Parry, stop any running `parryd` and rerun the
+one-liner in a fresh shell without the pin.
+
+If you used the one-liner, skip the manual installation steps below.
 
 ### macOS
 
@@ -28,7 +64,8 @@ Parry probes macOS's built-in `/usr/bin/sandbox-exec`. No separate sandbox packa
 
 ### Linux
 
-For Ubuntu or Debian, install the download tools and the kernel sandbox.
+The installer runs without sudo. On Ubuntu or Debian, if you need the download
+tools or want kernel-enforced read-only execution, install the missing packages.
 
 ```sh
 sudo apt-get update
@@ -220,7 +257,8 @@ the terminal (OSC 9;9 on Windows Terminal, OSC 7 on macOS and Linux) so
 Duplicate Tab, Split Pane and New Tab open in the same folder. Nothing is
 emitted when output is piped, `TERM=dumb`, or in `-p --json`, `check` and `mcp`.
 
-**Windows.** Run the installer from a checkout:
+**Windows.** The one-line installer already handles `-AddToPath`. From a checkout,
+use the first command for a manual build and the second for the optional context menu.
 
 ```powershell
 .\contrib\windows-terminal\install.ps1 -AddToPath -Executable .\parry.exe
