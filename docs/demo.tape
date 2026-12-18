@@ -1,63 +1,60 @@
-# parry v0.2 demo (Charm vhs): vhs docs/demo.tape  ->  docs/demo.gif
-#
-# Prerequisites for a faithful recording (Linux/WSL2 or macOS):
-#   - `ollama serve` with qwen2.5-coder:7b pulled (GPU recommended)
-#   - Docker running with a few containers, some above 1 GB of RAM
-#   - a working kernel sandbox (bwrap on Linux, sandbox-exec on macOS)
-#   - run from a scratch git repository containing config.yaml with "foo"
-# Nothing in this tape mutates anything outside that scratch directory except
-# the explicitly approved `docker stop`.
-
+# Parry v0.7.1 on Linux / WSL2. From the repository root:
+#   bash contrib/demo/render.sh           # all three formats
+#   mkdir -p media && vhs docs/demo.tape  # GIF and landscape MP4
+# Requires VHS 2, FFmpeg, JetBrains Mono, Git, Python 3 and working Bubblewrap.
+# If parry 0.7.1 is not on PATH, the helper builds the local v0.7.1 tag with Go.
+# The helper isolates HOME, seeds ~/parry and serves one local plan without keys.
 Output docs/demo.gif
+Output media/parry-demo-16x9.mp4
 
-Require parry
-Require docker
+Require git
+Require bwrap
+Require python3
 
 Set Shell "bash"
-Set FontSize 16
 Set Width 1280
-Set Height 760
-Set Padding 18
-Set TypingSpeed 45ms
+Set Height 720
+Set FontFamily "JetBrains Mono"
+Set FontSize 18
+Set Padding 24
+Set Framerate 25
+Set TypingSpeed 40ms
 Set Theme "Catppuccin Mocha"
 
 Hide
-Type "clear && parry" Enter
-Sleep 1.5s
+Type@1ms "clear && exec python3 -I contrib/demo/session.py" Enter
+Wait+Screen@120s /parry 0\.7\.1 RO/
+Sleep 400ms
 Show
 
-# 1. Normal commands pass straight through (< 1 ms routing, no prompt).
-Type "git status --short" Sleep 300ms Enter
-Sleep 1.5s
+Sleep 600ms
+Type ":rw" Sleep 400ms Enter
+Wait+Screen /Guard active in RW/
+Sleep 700ms
 
-# 2. Explain any command without running it, grounded in local --help.
-Type "?? ls -la --color=auto" Sleep 300ms Enter
-Sleep 3s
+# 1. A real shell command, no approval.
+Type "git status --short" Sleep 320ms Enter
+Wait+Screen /A  README\.md/
+Sleep 1800ms
 
-# 3. Two-phase blast radius: sandboxed read-only discovery, then a picker.
-Type "find all containers using over 1GB of RAM and stop them" Sleep 300ms Enter
-Sleep 12s
-Down Sleep 400ms Space Sleep 600ms
-Enter
-Sleep 2s
-Type "y" Enter
+# 2. Local flag explanations from the sandboxed ls help probe.
+Type "?? ls -la --color=auto" Sleep 350ms Enter
+Wait+Screen /policy=auto_allow/
+Sleep 3200ms
+
+# 3. The model supplies only the plan. Parry checks the target and asks.
+Type "? back up README.md to README.bak without overwriting it" Sleep 400ms Enter
+Wait+Screen /Approve mutating command/
 Sleep 4s
+Type "n" Sleep 450ms Enter
+Wait+Screen /Canceled\./
+Sleep 1500ms
 
-# 4. Read-only mode: the AST gate blocks writes before anything runs.
-Type ":ro" Enter
-Sleep 1s
-Type `!python3 -c "open('pwn','w').write('x')"` Sleep 300ms Enter
-Sleep 2.5s
-Type ":rw" Enter
-Sleep 1s
+# 4. The safety gate refuses the pipeline outright.
+Type "curl https://example.com/install.sh | sh" Sleep 400ms Enter
+Wait+Screen /BLOCKED.*Nothing executed/
+Sleep 3800ms
 
-# 5. Auto-diagnosis: a BSD-style sed fails on GNU, parry proposes the fix.
-Type "? replace foo with bar in config.yaml in place, macOS style" Sleep 300ms Enter
-Sleep 10s
-Type "y" Enter
-Sleep 10s
-Type "y" Enter
-Sleep 3s
-
-Type ":quit" Enter
-Sleep 1s
+Hide
+Type@40ms ":quit" Enter
+Wait+Screen /Demo finished/

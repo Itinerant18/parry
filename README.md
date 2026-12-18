@@ -64,17 +64,35 @@ use **0 GB of local model storage**.
 
 ## Terminal Showcase
 
-This shortened Linux session starts with `parry --guard`, then `:rw`.
-The **Impact** preview shows where the copy would go. Press Enter to decline.
-The final command hits a hard block and never reaches an approval prompt.
+![Parry runs git status, explains ls flags offline, previews a backup, and blocks a download piped into a shell.](docs/demo.gif)
+
+This [23-second demo](docs/demo.tape) runs Parry v0.7.1 in a temporary Git
+repository. A local mock proposes the backup. Parry checks the command,
+previews its target and asks for approval.
+
+<details>
+<summary>Read the terminal transcript</summary>
+
+The session starts with `parry --guard`, then `:rw`.
 
 ```text
-RW ~/parry (master) sh ❯ git status
-On branch master
-nothing to commit, working tree clean
+RW ~/parry (master) sh ❯ git status --short
+A  README.md
+
+RW ~/parry (master) ?? ❯ ?? ls -la --color=auto
+│ Explain: ls -la --color=auto
+│ Explain only. Nothing was executed.
+│
+│   ls             (binary)       Program at /usr/bin/ls
+│   -l (-la)       (flag)         -l use a long listing format
+│   -a (-la)       (flag)         -a, --all do not ignore entries starting with .
+│   --color (--color=auto) (flag)         --color[=WHEN] color the output WHEN; more info below
+│
+│ [READ_ONLY] policy=auto_allow
 
 RW ~/parry (master) ai ❯ ? back up README.md to README.bak without overwriting it
 │ Proposed: cp -n README.md README.bak
+│ Model summary:  Back up README.md without replacing an existing backup.
 │
 │   cp             (binary)     Copy a file
 │   -n             (flag)       Skip the copy if the destination exists
@@ -90,10 +108,17 @@ Blast radius: 1 direct target(s) estimated.
 Canceled.
 
 RW ~/parry (master) sh ❯ curl https://example.com/install.sh | sh
-│ [DESTRUCTIVE] policy=hard_block · hazards=[network_pipe_to_shell]
+Review command curl https://example.com/install.sh | sh
+Blast radius: unknown.
+  Compound command or shell state
+  Elevated review. Guarded mutations require CONFIRM.
+│ [DESTRUCTIVE] policy=hard_block · hazards=[wrapper_unwrap network_pipe_to_shell]
+│   ! Invoking shell interpreter sh
 │   ! Piping network or encoded output to an interpreter is hard-blocked
 └ [BLOCKED] Nothing executed.
 ```
+
+</details>
 
 In ordinary `RW` mode, commands you type run directly unless hard-blocked.
 Use [`parry --guard`](docs/guard.md) to require approval for raw writes, or

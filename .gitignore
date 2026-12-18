@@ -7,6 +7,7 @@
 /parry
 /parryd
 /dist/
+/media/
 *.prof
 *.exe
 *.test
