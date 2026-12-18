@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a problem you can reproduce in parry.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste API keys, tokens or other secrets.** Redact commands, logs and screenshots before sharing.
+        For a suspected vulnerability, [report it privately](https://github.com/Itinerant18/parry/blob/master/SECURITY.md#reporting-a-vulnerability).
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Include the version, architecture and whether you use WSL2.
+      placeholder: Ubuntu 24.04 on WSL2, amd64
+    validations:
+      required: true
+  - type: input
+    id: shell
+    attributes:
+      label: Shell and terminal
+      placeholder: PowerShell 7.5 in Windows Terminal
+    validations:
+      required: true
+  - type: input
+    id: parry-version
+    attributes:
+      label: parry --version
+      description: Paste the version output. If parry cannot start, give the release tag or commit.
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: AI provider and model
+      description: Give the provider and model name, or enter No-AI or unknown. Never include a key.
+      placeholder: Local Ollama, qwen2.5-coder:7b
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Start with the launch command. Include the session mode and the smallest safe example that triggers the problem.
+      placeholder: |
+        1. Start parry --guard
+        2. Type ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact error or verdict if available. Remove secrets and private paths.
+    validations:
+      required: true

@@ -17,6 +17,12 @@ The `parry` binary provides the interactive CLI,
 [`parry check` and `parry mcp`](agents.md). The optional [`parryd` daemon](parryd.md) continues
 to support trusted external clients over JSON-RPC on Linux and macOS.
 
+## December 18, 2026 · v0.7.1 polish
+
+- The first-run welcome now shows whenever there is no `config.yaml` and no explicit provider, endpoint or model (flag or `PARRY_*` variable). A vendor key such as `GEMINI_API_KEY` no longer hides it: Parry still defaults to local Ollama and never switches to a cloud API on its own, so the welcome names the key it found and points to `:setup`.
+- The README gained the Concept B icon, badges and a terminal showcase; issue and pull request templates were added under `.github/`. Every relative link and anchor resolves, and nothing references the removed `gui/` folder.
+- `.goreleaser.yaml` carries a commented-out `scoops` block for `Itinerant18/scoop-bucket` beside the Homebrew cask block. The release workflow already passes `HOMEBREW_TAP_TOKEN` and `SCOOP_BUCKET_TOKEN`; enabling either store means creating the repository and secret, then uncommenting its block.
+
 ## December 18, 2026 · Pre-release audit fixes
 
 - An adversarial audit before the next tag found 2 P0, 7 P1 and 9 P2 issues. Batch 1 ([`5936185`](https://github.com/Itinerant18/parry/commit/5936185)) fixed both P0s, the P1s and four security tighteners; master CI, including the Windows job, passed.

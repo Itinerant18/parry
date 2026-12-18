@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest an improvement to a parry workflow.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please use fictional examples. **Never paste API keys, tokens or other secrets.**
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task and where the current workflow gets in your way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should parry behave?
+      description: Show an example command, prompt or client interaction and the result you want.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried?
+      description: Share any workarounds and their limitations.
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety and platform considerations
+      description: Mention any effects on approvals, sandboxing, data privacy or specific operating systems.

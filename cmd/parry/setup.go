@@ -19,21 +19,31 @@ import (
 	"github.com/Itinerant18/parry/internal/tui"
 )
 
+// firstRun is true until the user picks a provider: no config file and no
+// explicit provider, endpoint or model flag or PARRY_* variable. A vendor key
+// in the environment does not count. Parry never switches to a cloud API on
+// its own, so that user still defaults to local Ollama and needs the welcome.
 func firstRun(path string, flags map[string]bool, getenv func(string) string) bool {
 	if path != "" || flags["provider"] || flags["api-base"] || flags["model"] {
 		return false
 	}
-	for _, k := range []string{"PARRY_PROVIDER", "PARRY_API_BASE", "PARRY_MODEL", "PARRY_API_KEY"} {
+	for _, k := range []string{"PARRY_PROVIDER", "PARRY_API_BASE", "PARRY_MODEL"} {
 		if getenv(k) != "" {
 			return false
 		}
 	}
+	return true
+}
+
+// detectedKey names the first preset vendor key variable that is set, so the
+// welcome can point to it. Its value is never read here.
+func detectedKey(getenv func(string) string) string {
 	for _, p := range llm.Presets() {
 		if p.KeyEnv != "" && getenv(p.KeyEnv) != "" {
-			return false
+			return p.KeyEnv
 		}
 	}
-	return true
+	return ""
 }
 
 func initCommand(localOnly bool) int {

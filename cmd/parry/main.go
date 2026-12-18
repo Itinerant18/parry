@@ -43,6 +43,7 @@ type session struct {
 	model              string
 	localOnly          bool
 	welcome            bool
+	foundKey           string // vendor key variable seen at first run (name only)
 	sandboxName        string
 	hasSandbox         bool
 	// run streams and capture discards child output; both are reached only
@@ -248,7 +249,7 @@ func main() {
 	s := &session{
 		guarded: *guarded, loadPolicy: config.Load, cwd: cwd, readOnly: opts.readOnly, timeout: time.Duration(opts.timeout) * time.Second,
 		client: client, model: cfg.Model, sandboxName: name, hasSandbox: available,
-		localOnly: cfg.LocalOnly, welcome: firstRun(conf.UserPath, set, os.Getenv),
+		localOnly: cfg.LocalOnly, welcome: firstRun(conf.UserPath, set, os.Getenv), foundKey: detectedKey(os.Getenv),
 		auditLogger: logger, help: map[string]string{}, lookPath: osexec.LookPath,
 		policy: conf.Policy, repoTools: conf.RepoTools, repoConfig: conf.RepoPath,
 		gitCWD: cwd,
@@ -324,6 +325,9 @@ func (s *session) printBanner() {
 	if s.welcome {
 		fmt.Println("parry is a lightweight native terminal with command safety—not a coding agent. Shell commands work immediately.")
 		fmt.Println("For plain-English command help, run :setup to connect a free/low-cost API key (Gemini, OpenRouter, ChatGPT, Claude, DeepSeek, Qwen, NVIDIA, Kimi) or local Ollama—0 GB required.")
+		if s.foundKey != "" {
+			fmt.Println(tui.Dim("Found " + s.foundKey + " in your environment. Parry uses it only after you choose that provider in :setup."))
+		}
 	}
 	if s.guarded && !s.hasSandbox {
 		fmt.Println(tui.Warn("  ! Guard cannot run read-only commands without an OS sandbox. Planning is available."))

@@ -1,4 +1,31 @@
-# parry
+<p align="center">
+  <img src="contrib/windows-terminal/parry.svg" width="88" alt="parry icon">
+</p>
+
+<h1 align="center">parry</h1>
+
+<p align="center">
+  <em>Say it in English. Run it safely. An ultra-lightweight cross-platform AI terminal with deterministic AST safety and OS kernel sandboxing.</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Itinerant18/parry/actions/workflows/ci.yml"><img src="https://github.com/Itinerant18/parry/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/Itinerant18/parry/releases/latest"><img src="https://img.shields.io/github/v/release/Itinerant18/parry?style=flat-square&color=38BDF8" alt="Latest release"></a>
+  <a href="CONTRIBUTING.md#development-setup"><img src="https://img.shields.io/badge/Go-1.26%2B%20%7C%20CGO__ENABLED%3D0-00ADD8?style=flat-square" alt="Go 1.26+ · CGO_ENABLED=0"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-AEB6FF?style=flat-square" alt="macOS · Linux · Windows"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-34D399?style=flat-square" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#why-parry">Features</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#ai-providers">AI Providers</a> ·
+  <a href="#agent-hooks--mcp">Agent Hooks &amp; MCP</a> ·
+  <a href="#docs">Docs</a>
+</p>
+
+## Install
 
 **macOS & Linux**
 
@@ -12,24 +39,71 @@ curl -fsSL https://raw.githubusercontent.com/Itinerant18/parry/master/install.sh
 Invoke-RestMethod https://raw.githubusercontent.com/Itinerant18/parry/master/install.ps1 | Invoke-Expression
 ```
 
-Run the command for your system in a regular terminal. Both installers verify
-the latest release against `checksums.txt` (SHA-256) and install for your user
-on amd64 or arm64. No admin rights, Node, Go or Python required.
-[Review the scripts or pin a version](docs/GETTING_STARTED.md#install).
+In `parry`, type `:setup` for 9 cloud and local providers or choose **0** for No-AI mode. Cloud and No-AI modes use **0 GB of local model storage**.
 
-Run familiar shell commands and ask for help in plain English at the same prompt.
+Run the installer in your regular shell. Both [install.sh](install.sh) and
+[install.ps1](install.ps1) verify the release archive against `checksums.txt`
+using SHA-256 and install for your user on amd64 or arm64. No admin rights,
+Node, Go or Python required. [Pin a version](docs/GETTING_STARTED.md#install)
+or [download a release](https://github.com/Itinerant18/parry/releases/latest).
 
-Inspect a proposed command, its flags and its likely targets before approving it.
+## Terminal Showcase
 
-**Start with `parry init` or type `:setup` inside Parry.** Choose a cloud API,
-local Ollama, or **0** for shell commands, safety checks and `??` explanations
-offline. You can also start typing commands immediately. No Ollama installation
-or model download is required.
+This shortened Linux session starts with `parry --guard`, then `:rw`.
+The **Impact** preview shows where the copy would go. Press Enter to decline.
+The final command hits a hard block and never reaches an approval prompt.
 
-## v0.4.0 measurements
+```text
+RW ~/parry (master) sh ❯ git status
+On branch master
+nothing to commit, working tree clean
 
-Linux amd64 on WSL2 Ubuntu 24.04, Intel Core i5-13450HX. The CLI and daemon
-ship together in each archive. The CLI runs on its own.
+RW ~/parry (master) ai ❯ ? back up README.md to README.bak without overwriting it
+│ Proposed: cp -n README.md README.bak
+│
+│   cp             (binary)     Copy a file
+│   -n             (flag)       Skip the copy if the destination exists
+│   README.md      (argument)   Source file
+│   README.bak     (argument)   Backup file
+Review command cp -n README.md README.bak
+Blast radius: 1 direct target(s) estimated.
+  write destination "README.bak" (missing)
+│ [MUTATING] policy=confirm_yn
+│   ! Mutating command: cp
+│ y run · Enter/n skip · Ctrl+C cancel
+└ Approve mutating command? [y/N]: n
+Canceled.
+
+RW ~/parry (master) sh ❯ curl https://example.com/install.sh | sh
+│ [DESTRUCTIVE] policy=hard_block · hazards=[network_pipe_to_shell]
+│   ! Piping network or encoded output to an interpreter is hard-blocked
+└ [BLOCKED] Nothing executed.
+```
+
+In ordinary `RW` mode, commands you type run directly unless hard-blocked.
+Use [`parry --guard`](docs/guard.md) to require approval for raw writes, or
+type `:plan` to review proposals without executing them.
+
+## Why parry?
+
+| Feature | What you get |
+| --- | --- |
+| Deterministic AST checks | Parry parses each command and applies local rules. The model cannot grant approval. |
+| Kernel sandbox | Eligible AI reads can run automatically only after Parry verifies Bubblewrap on Linux or `sandbox-exec` on macOS. |
+| Small, fast CLI | **<9 MB** stripped and **~5.6 ms** to the first prompt, averaging the two [Linux v0.4.0 startup medians](#benchmarks). |
+| 9 AI providers | Switch with `:setup` or stay offline in No-AI mode. Use `?? ls -la` to explain flags locally. |
+| Native on three platforms | Run on macOS, Linux or Windows. Type `parry` in a File Explorer address bar to open the current folder. |
+| Agent integration | Check commands with `parry check` or connect an MCP client to `parry mcp`. Neither needs a model or daemon. |
+
+**Native Windows** uses static checks for `:ro`. Without a kernel sandbox,
+`--auto-read` stays off and guarded read-only execution is blocked.
+Use [Ubuntu in WSL2](docs/GETTING_STARTED.md#ubuntu-in-wsl2) with Bubblewrap for sandboxed reads.
+
+<a name="v040-measurements"></a>
+
+## Benchmarks
+
+**v0.4.0** · Linux amd64 on WSL2 Ubuntu 24.04 · Intel Core i5-13450HX
 
 | Metric | Measured result |
 | --- | --- |
@@ -46,101 +120,42 @@ ship together in each archive. The CLI runs on its own.
 cover the published binary and the matching Go code at `0e399e4`.
 Startup uses piped input with OS caches intact. It excludes model loading.
 
-## Install
+## AI Providers
 
-For manual installation, [download the latest release and its SHA-256 checksums](https://github.com/Itinerant18/parry/releases/latest) or follow the guide for your system.
+Run `parry init` from your shell or [`:setup`](docs/GETTING_STARTED.md#ai-provider-setup)
+inside Parry. Switch providers without leaving the session.
 
-| Platform | Start here |
-| --- | --- |
-| macOS, Apple Silicon or Intel | [Verify and install the archive](docs/GETTING_STARTED.md#macos) or use [Go](docs/GETTING_STARTED.md#install-with-go). Parry probes the built-in `sandbox-exec`. |
-| Linux, amd64 or arm64 | [Install the archive and Bubblewrap](docs/GETTING_STARTED.md#linux) or use [Go](docs/GETTING_STARTED.md#install-with-go). |
-| Windows 10 or 11, x64 or ARM64 | [Download the native CLI](docs/GETTING_STARTED.md#native-windows) or [use Ubuntu in WSL2](docs/GETTING_STARTED.md#ubuntu-in-wsl2). |
+- **Cloud** — Gemini, OpenRouter, OpenAI, Claude, DeepSeek, Qwen, NVIDIA NIM and Kimi. Enter a key at the masked prompt or use an exported key.
+- **Local** — Connect to [Ollama](docs/GETTING_STARTED.md#ollama). If the server is unreachable, Parry keeps the request local.
+- **No-AI** — Choose **0** to use shell commands, safety checks and `??` explanations offline.
 
-After [installation](docs/GETTING_STARTED.md#install), try a local preview. The quoted command does not run.
+## Agent Hooks & MCP
 
 ```sh
-parry preview --json 'touch report.txt'
+parry check 'git status --short'
 ```
+
+`parry check` returns a JSON verdict without running the command. A hook should
+allow only exit code `0`, ask on `3` and deny on `2` or any other failure.
+
+Run `parry mcp` over stdio for command analysis, flag explanations and sandboxed
+read-only tools. See the [hook and MCP configurations](docs/agents.md).
+For persistent sessions on Linux and macOS, [`parryd`](docs/parryd.md)
+serves trusted clients over a local JSON-RPC socket.
+
+## Docs
+
+- **[Getting started](docs/GETTING_STARTED.md)** · [macOS](docs/GETTING_STARTED.md#macos) · [Linux](docs/GETTING_STARTED.md#linux) · [Windows](docs/GETTING_STARTED.md#native-windows) · [Install with Go](docs/GETTING_STARTED.md#install-with-go)
+- **[First two minutes](docs/GETTING_STARTED.md#first-two-minutes)** · [Safety and impact](docs/GETTING_STARTED.md#safety-and-impact) · [Configuration](docs/GETTING_STARTED.md#configuration) · [Machine mode](docs/GETTING_STARTED.md#machine-mode) · [Troubleshooting](docs/GETTING_STARTED.md#troubleshooting)
+- **[Contributing](CONTRIBUTING.md)** · [Security policy](SECURITY.md) · [MIT license](LICENSE)
 
 ### Windows Terminal desktop setup
 
-The one-line installer offers a **parry (native)** profile with the Concept B
-icon. Restart Windows Terminal to see it. To build from a checkout instead,
-use PowerShell with Go 1.25 or newer.
-
-```powershell
-$env:CGO_ENABLED = '0'
-go build -trimpath -ldflags="-s -w" -o parry.exe ./cmd/parry
-.\parry.exe init
-.\parry.exe
-```
-
-Run `parry.exe` directly in CMD or PowerShell. For a Windows Terminal profile,
-run `.\contrib\windows-terminal\install.ps1 -Native -Executable .\parry.exe`.
-Omit both arguments for the existing WSL2 profile. [See the setup guide](docs/GETTING_STARTED.md#windows-terminal-desktop-setup).
+Accept the optional **parry (native)** profile during installation and restart
+Windows Terminal to see the Concept B icon. For a manual build or a WSL2 profile,
+follow the [Windows Terminal guide](docs/GETTING_STARTED.md#windows-terminal-desktop-setup).
 
 ### Open a folder in parry
 
-`parry --dir <folder>` starts in that folder, and the tab or window title shows
-`parry — <folder>` and follows `cd`. Per-user, no admin rights:
-
-- **Windows:** After the one-line install, type `parry` in any File Explorer address bar and press Enter. For a manual build or the **Open in Parry** context menu, see [the Windows instructions](docs/GETTING_STARTED.md#open-a-folder-in-parry).
-- **macOS:** `sh contrib/macos/install-macos.sh` adds a Finder Quick Action.
-- **Linux:** `sh contrib/linux/install-linux.sh` adds a launcher and icon; `--file-manager` adds Nautilus and Dolphin right-click entries.
-
-Native Windows uses PowerShell with a CMD fallback. The AST gate enforces
-`:ro`. Windows has no kernel read-only sandbox, so `--auto-read` stays off
-and guarded read-only execution is blocked. Use WSL2 for sandboxed execution,
-persistent `--pty` sessions or the Unix daemon.
-
-## AI provider setup
-
-From your regular shell, run
-
-```sh
-parry init
-parry --guard
-```
-
-The [setup menu](docs/GETTING_STARTED.md#ai-provider-setup) offers Gemini, OpenRouter,
-OpenAI, Claude, DeepSeek, Qwen, NVIDIA NIM, Kimi and local Ollama. Paste a key
-at the masked prompt or press Enter to use an exported one. Parry tests the
-connection with one sample request. Pasted keys go in a separate private
-`credentials` file (`0600`). A failed local request stays local.
-
-## First two minutes
-
-Type these lines **inside Parry**, one at a time. The last one needs a model.
-
-```text
-! pwd
-?? ls -la
-:plan
-? show the five largest files here
-```
-
-`:ro` resumes read-only execution. `:rw` enables writes. `:quit` exits.
-In ordinary `parry` sessions, raw shell commands run directly in read/write mode
-unless blocked. **Use `parry --guard` to require approval for raw writes.**
-See the [prompt, keys and safety tiers](docs/GETTING_STARTED.md#first-two-minutes)
-and [guard limits](docs/guard.md).
-
-## Configuration
-
-[User settings and project policy](docs/GETTING_STARTED.md#configuration)
-cover `~/.config/parry/config.yaml`, `.parry.yaml`, credentials and CLI overrides.
-
-## Automation and external clients
-
-- [Machine mode and exit codes](docs/GETTING_STARTED.md#machine-mode) for scripts.
-- [`parry check` and `parry mcp`](docs/agents.md) for agent hooks and MCP clients.
-- [`parryd`](docs/parryd.md) for trusted external clients that need a persistent
-  session over a local JSON-RPC socket on Linux or macOS.
-
-Both binaries are written in Go. The CLI, hooks and MCP server run independently
-of the optional daemon.
-
-## Troubleshooting
-
-[Fix model, sandbox and Windows issues or inspect the audit log](docs/GETTING_STARTED.md#troubleshooting).
-See [security](SECURITY.md), [contributing](CONTRIBUTING.md) and the [MIT license](LICENSE).
+Run `parry --dir <folder>` or [set up a file manager shortcut](docs/GETTING_STARTED.md#open-a-folder-in-parry)
+for File Explorer, Finder, Nautilus or Dolphin.

@@ -240,20 +240,34 @@ func TestWelcomeAndSignup(t *testing.T) {
 			t.Error(k)
 		}
 	}
-	for _, k := range []string{"PARRY_PROVIDER", "PARRY_API_BASE", "PARRY_MODEL", "PARRY_API_KEY", "GEMINI_API_KEY", "MOONSHOT_API_KEY"} {
-		if firstRun("", nil, func(name string) string {
+	only := func(k string) func(string) string {
+		return func(name string) string {
 			if k == name {
 				return "set"
 			}
 			return ""
-		}) {
+		}
+	}
+	for _, k := range []string{"PARRY_PROVIDER", "PARRY_API_BASE", "PARRY_MODEL"} {
+		if firstRun("", nil, only(k)) {
 			t.Error(k)
 		}
 	}
+	// v0.7.1: a vendor key alone is not a configuration. Parry still defaults
+	// to local Ollama, so the welcome must show and name the key it found.
+	for _, k := range []string{"GEMINI_API_KEY", "MOONSHOT_API_KEY", "PARRY_API_KEY"} {
+		if !firstRun("", nil, only(k)) {
+			t.Error("welcome hidden by", k)
+		}
+	}
+	if detectedKey(only("GEMINI_API_KEY")) != "GEMINI_API_KEY" || detectedKey(empty) != "" {
+		t.Error("detectedKey")
+	}
 	f := setup(t, "")
-	f.welcome = true
+	f.welcome, f.foundKey = true, "GEMINI_API_KEY"
 	lines := strings.Split(stdout(t, f.printBanner), "\n")
-	if len(lines) < 3 || !strings.HasPrefix(lines[1], "parry is a lightweight native terminal") || !strings.Contains(lines[2], "run :setup") {
+	if len(lines) < 4 || !strings.HasPrefix(lines[1], "parry is a lightweight native terminal") || !strings.Contains(lines[2], "run :setup") ||
+		!strings.Contains(lines[3], "Found GEMINI_API_KEY") {
 		t.Fatal("welcome missing below banner")
 	}
 	const link = "https://openrouter.ai/keys"
