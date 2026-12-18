@@ -193,7 +193,7 @@ func TestNewConnectorsHTTPErrors(t *testing.T) {
 		}))
 		_, err := mustConnector(t, provider, srv.URL).PlanCommand(context.Background(), "ls", EnvContext{})
 		srv.Close()
-		if err == nil || err.Error() != provider+" HTTP 401" {
+		if err == nil || err.Error() != provider+" HTTP 401: API key rejected. Check or replace it with :setup" || strings.Contains(err.Error(), "private-marker") {
 			t.Errorf("%s: %v", provider, err)
 		}
 	}
@@ -328,6 +328,20 @@ func TestJSONObjectFallback(t *testing.T) {
 			if !strings.Contains(system, `"model_risk_hint"`) || reqs[1]["response_format"].(map[string]any)["type"] != "json_object" {
 				t.Fatal("fallback must send json_object with the schema in the system prompt")
 			}
+		}
+	}
+}
+
+// Batch 2 (#18): 401/403 and 429 say what to do next; other codes stay terse.
+func TestHTTPStatusHints(t *testing.T) {
+	for code, want := range map[int]string{
+		401: "openai HTTP 401: API key rejected. Check or replace it with :setup",
+		403: "openai HTTP 403: API key rejected. Check or replace it with :setup",
+		429: "openai HTTP 429: rate limited. Wait a moment, or switch model or provider with :setup",
+		500: "openai HTTP 500",
+	} {
+		if got := (httpStatus{"openai", code}).Error(); got != want {
+			t.Errorf("%d: %q", code, got)
 		}
 	}
 }

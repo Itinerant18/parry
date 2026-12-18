@@ -167,7 +167,7 @@ func (p *PowerShell) RunRaw(ctx context.Context, d *DirectoryState, command, cwd
 			}
 		case <-w.done:
 			p.Close()
-			return Result{NewCWD: cwd, ExitCode: w.exitCode, Stdout: out.tail.String(), Stderr: diag.tail.String()}
+			return Result{NewCWD: cwd, ExitCode: w.exitCode, Stdout: out.tail.String(), Stderr: diag.tail.String(), SessionEnded: true}
 		case chunk := <-w.output:
 			stream := out
 			if chunk.stderr {

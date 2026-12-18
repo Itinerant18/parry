@@ -58,6 +58,8 @@ func (s *session) execute(a *approval, cmd string, timeout time.Duration, quiet 
 		res := s.rawPowerShell(context.Background(), cmd, s.cwd, timeout)
 		if res.Canceled || res.TimedOut {
 			fmt.Println(tui.Warn("PowerShell stopped. The next raw command starts a new session."))
+		} else if res.SessionEnded {
+			fmt.Println(tui.Dim("PowerShell session restarted; shell variables reset."))
 		}
 		return res, nil
 	}

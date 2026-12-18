@@ -191,7 +191,16 @@ type httpStatus struct {
 	code     int
 }
 
-func (e httpStatus) Error() string { return fmt.Sprintf("%s HTTP %d", e.provider, e.code) }
+func (e httpStatus) Error() string {
+	msg := fmt.Sprintf("%s HTTP %d", e.provider, e.code)
+	switch e.code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return msg + ": API key rejected. Check or replace it with :setup"
+	case http.StatusTooManyRequests:
+		return msg + ": rate limited. Wait a moment, or switch model or provider with :setup"
+	}
+	return msg
+}
 
 func (t transport) send(ctx context.Context, path string, payload any, out any) error {
 	method := http.MethodGet

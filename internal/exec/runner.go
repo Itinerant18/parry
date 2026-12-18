@@ -28,6 +28,9 @@ type Result struct {
 	NewCWD   string
 	TimedOut bool
 	Canceled bool
+	// SessionEnded reports that a persistent shell exited (exit N), so its
+	// variables and functions are gone.
+	SessionEnded bool
 }
 
 // The startup banner, mode switches and command launches share one probe.

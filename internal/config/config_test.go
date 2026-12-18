@@ -111,7 +111,7 @@ func TestUserConfigRejects(t *testing.T) {
 		want string
 	}{
 		"inline api key":   {"api_key: sk-live-secret\n", 0o600, "api_key"},
-		"typo key":         {"provder: ollama\n", 0o600, "provder"},
+		"typo key":         {"provder: ollama\n", 0o600, `line 1: unknown setting "provder"`},
 		"unknown provider": {"provider: evilcloud\n", 0o600, "unknown provider"},
 		"bad env name":     {"api_key_env: 'x; rm -rf ~'\n", 0o600, "api_key_env"},
 		"negative timeout": {"timeout: -1\n", 0o600, "timeout"},
@@ -131,6 +131,9 @@ func TestUserConfigRejects(t *testing.T) {
 			_, err := Load(t.TempDir())
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want error containing %q, got %v", tc.want, err)
+			}
+			if strings.Contains(err.Error(), "struct {") {
+				t.Fatalf("error leaks a Go type: %v", err)
 			}
 		})
 	}

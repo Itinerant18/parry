@@ -256,3 +256,30 @@ func TestMultilineInputRoutesToShell(t *testing.T) {
 		t.Errorf("single line English: %+v", d)
 	}
 }
+
+// Batch 2 (#13): comments and the PowerShell call operator are shell;
+// help and kill followed by English are requests for the AI.
+func TestShellSyntaxAndEnglishCollisions(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want RouteKind
+	}{
+		{`& .\script.ps1`, RouteShell},
+		{`& "C:\Program Files\x\y.exe" -v`, RouteShell},
+		{"# comment", RouteShell},
+		{"# list the files here", RouteShell},
+		{"help cd", RouteShell},
+		{"help -d test", RouteShell},
+		{"help me find large files", RouteAI},
+		{"help with git rebase", RouteAI},
+		{"kill -9 1234", RouteShell},
+		{"kill 1234", RouteShell},
+		{"kill %1", RouteShell},
+		{"kill $pid", RouteShell},
+		{"kill the process on port 3000", RouteAI},
+	} {
+		if d := Classify(tc.in); d.Kind != tc.want {
+			t.Errorf("%q routed %s, want %s", tc.in, d.Kind, tc.want)
+		}
+	}
+}

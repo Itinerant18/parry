@@ -17,6 +17,14 @@ The `parry` binary provides the interactive CLI,
 [`parry check` and `parry mcp`](agents.md). The optional [`parryd` daemon](parryd.md) continues
 to support trusted external clients over JSON-RPC on Linux and macOS.
 
+## December 18, 2026 · Pre-release audit fixes
+
+- An adversarial audit before the next tag found 2 P0, 7 P1 and 9 P2 issues. Batch 1 ([`5936185`](https://github.com/Itinerant18/parry/commit/5936185)) fixed both P0s, the P1s and four security tighteners; master CI, including the Windows job, passed.
+- **Batch 1.** The PowerShell worker compares 8.3 short paths by their long spelling. Redaction covers `nvapi-` and `AQ.` keys, bare Bearer tokens, `--api-key`/`--token` values, `setx` of secret variables and `curl -u user:pass`. Raw commands in the Windows worker have no Parry timeout. Pasted multi-line commands keep their newlines (backslash continuations join) and route to the shell. `parry audit repair` quarantines a torn final audit line to `audit.jsonl.torn-<time>`. `cd` leaves a deleted working directory. Broken credentials disable AI with a warning instead of exiting; `-p --json` still fails. `New-Item -Force` is destructive, download-and-execute (`irm | iex`) is hard-blocked, `ag --pager` and `rg --hostname-bin` are escalated, and copy-style writes into sensitive paths are destructive.
+- **Batch 2 (P2 polish).** `# comment` and `& .\script.ps1` route to the shell; `help me …` and `kill the …` route to the AI while `help cd` and `kill -9 1234` stay shell. `exit N` in the Windows worker prints that the session restarted. Picker rows clip by display cells. Unknown `config.yaml` keys name the key and line; HTTP 401/403 and 429 errors say to fix the key or wait/switch model with `:setup`.
+- GitHub push protection rejects key-shaped test literals. Tests build fake keys from a prefix and filler at run time.
+- Open: the Windows worker cannot answer interactive prompts (`set /p`, `pause`, `Read-Host`); a `cmd.exe` fallback may run only the first line of a pasted block; the audit log never rotates and history recall reads its last 64 KB; the preview glob limit hard-blocks globs over about 100 matches.
+
 ## December 17, 2026 · Native Windows CLI released
 
 - The checkout builds `parry.exe` for Windows amd64 and arm64 with CGO disabled. The existing `x/sys` module is now a direct dependency. The v0.5.0 release remains unchanged.

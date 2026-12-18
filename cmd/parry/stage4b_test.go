@@ -434,6 +434,13 @@ func TestPowerShellOnlyForRawReadWriteCommands(t *testing.T) {
 		t.Fatalf("shared = %q, isolated = %+v", shared, f.launches)
 	}
 	f.readOnly = false
+	// A worker that exited (exit N) is reported, so lost variables are not silent.
+	f.rawPowerShell = func(_ context.Context, _, cwd string, _ time.Duration) exec.Result {
+		return exec.Result{NewCWD: cwd, ExitCode: 3, SessionEnded: true}
+	}
+	if out := stdout(t, func() { f.handleShellCommand("exit 3", "exit 3", "shell", "") }); !strings.Contains(out, "PowerShell session restarted; shell variables reset.") {
+		t.Fatalf("no restart notice: %q", out)
+	}
 	a := f.grant("shell", "ls", false, f.analyze("ls", false))
 	if f.usePowerShell(a, true) {
 		t.Fatal("capture routed to PowerShell session")

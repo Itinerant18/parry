@@ -229,6 +229,10 @@ func (s *session) connectPreset(p llm.Preset, u config.User, local bool) error {
 
 func connectionHint(err error) string {
 	msg := tui.Sanitize(err.Error())
+	// Setup gives its own next step; keep only "provider HTTP code".
+	if base, _, ok := strings.Cut(msg, ": "); ok && strings.Contains(base, " HTTP ") {
+		msg = base
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "No answer within 10 seconds. Check connectivity and retry."

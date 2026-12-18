@@ -350,3 +350,19 @@ func TestPasteKeepsShellStructure(t *testing.T) {
 		}
 	}
 }
+
+// Batch 2 (#17): rows clip by display cells, not runes, so wide CJK and
+// emoji text stays inside an 80-column terminal.
+func TestPickerClipsByDisplayWidth(t *testing.T) {
+	for _, row := range []string{strings.Repeat("日本語", 40), strings.Repeat("🎉x", 60), strings.Repeat("a", 300), "short"} {
+		p := feed(newPicker(row, []string{row}, nil), tea.WindowSizeMsg{Width: 80, Height: 24})
+		for _, line := range strings.Split(p.View(), "\n") {
+			if w := lipgloss.Width(line); w > 80 {
+				t.Fatalf("line %d cells wide: %q", w, line)
+			}
+		}
+		if got := p.clip(row); row == "short" && got != row {
+			t.Fatalf("short row changed: %q", got)
+		}
+	}
+}

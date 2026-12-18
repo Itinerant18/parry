@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 type pickerModel struct {
@@ -110,13 +111,24 @@ func (m pickerModel) View() string {
 	return b.String()
 }
 
-// clip truncates a sanitized row to the window width by runes.
+// clip truncates a sanitized row to the window width in terminal cells, so
+// wide CJK and emoji runes (two cells each) cannot overflow the line.
 func (m pickerModel) clip(s string) string {
-	r := []rune(s)
-	if limit := max(m.width-8, 20); len(r) > limit {
-		return string(r[:limit-1]) + "…"
+	limit := max(m.width-8, 20)
+	if lipgloss.Width(s) <= limit {
+		return s
 	}
-	return s
+	var b strings.Builder
+	used := 0
+	for _, r := range s {
+		w := lipgloss.Width(string(r))
+		if used+w > limit-1 {
+			break
+		}
+		b.WriteRune(r)
+		used += w
+	}
+	return b.String() + "…"
 }
 
 // Selected returns checked row indexes in display order.

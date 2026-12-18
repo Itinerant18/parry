@@ -86,6 +86,11 @@ func classify(raw string, wait bool) Decision {
 	if strings.Contains(trimmed, "\n") {
 		return shell
 	}
+	// A comment and PowerShell's call operator (& .\build.ps1) are shell
+	// syntax, never English.
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "& ") {
+		return shell
+	}
 	fields := strings.Fields(trimmed)
 
 	// Handle natural-language "find all ..." vs POSIX "find . -name ..."
@@ -108,6 +113,17 @@ func classify(raw string, wait bool) Decision {
 		}
 	case "where":
 		if notProgram[strings.ToLower(fields[1])] {
+			return ai
+		}
+	case "help":
+		// help cd, help -d test: shell. help me find ...: English.
+		switch strings.ToLower(fields[1]) {
+		case "me", "us", "with", "how", "i", "please", "finding", "find", "fixing", "fix", "getting", "making":
+			return ai
+		}
+	case "kill":
+		// kill takes PIDs, -signals, %jobs or $vars, never a word.
+		if c := fields[1][0]; (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
 			return ai
 		}
 	case "copy", "move":
