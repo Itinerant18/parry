@@ -53,11 +53,17 @@ public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, UIntPtr w,
         }
         if ($answer -ne '1') { return }
 
-        # The Concept B PNG lives in the repository, outside the release ZIP.
+        # The icon ships with the installer source, independently of the CLI ZIP.
         $png = Join-Path $tmp 'parry.png'
-        $iconUrl = 'https://raw.githubusercontent.com/Itinerant18/parry/v0.6.1/contrib/windows-terminal/parry.png'
-        Invoke-WebRequest -UseBasicParsing -Uri $iconUrl -OutFile $png
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $png).Hash -ne 'ab7cd5f13e81c81f15a607afed841718d867dbc14ed9e8498f1dc64c3fcc8695') {
+        $asset = 'contrib/windows-terminal/parry.png'
+        $localIcon = if ($PSScriptRoot) { Join-Path $PSScriptRoot $asset }
+        if ($localIcon -and (Test-Path -LiteralPath $localIcon -PathType Leaf)) {
+            Copy-Item -LiteralPath $localIcon -Destination $png
+        } else {
+            $iconUrl = "https://raw.githubusercontent.com/Itinerant18/parry/master/$asset"
+            Invoke-WebRequest -UseBasicParsing -Uri $iconUrl -OutFile $png
+        }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $png).Hash -ne 'ee964b85185d6b683d96fb595dba1ee7954a5f084814eba5067aa35cb4031b72') {
             throw 'SHA-256 mismatch for the Concept B icon.'
         }
 
