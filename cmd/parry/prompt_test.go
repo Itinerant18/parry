@@ -76,3 +76,16 @@ func TestRecallHistoryMergesAuditAndTyped(t *testing.T) {
 		t.Fatalf("no audit logger: %v", got)
 	}
 }
+
+func TestShortWindows(t *testing.T) {
+	for _, tc := range []struct{ p, want string }{
+		{`C:\workspace\smart_ai_terminal\parry`, `C:\workspace\smart_ai_terminal\parry`},
+		{`C:\a\workspace\smart_ai_terminal\parry`, `C:\...\smart_ai_terminal\parry`},
+		{`~\a\b\c\d`, `~\...\c\d`},
+		{`C:\`, `C:\`},
+	} {
+		if got := shortWindows(tc.p); got != tc.want {
+			t.Errorf("shortWindows(%q) = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+}

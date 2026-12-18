@@ -24,7 +24,7 @@ func (s *session) promptParts() (string, string) {
 		mode = "PLAN"
 	}
 	home, _ := os.UserHomeDir()
-	head := tui.Pill(mode) + " " + tui.Bold(shortPath(s.cwd, home))
+	head := tui.Pill(mode) + " " + highlightPath(shortPath(s.cwd, home))
 	branch := ""
 	if s.gitPending != nil {
 		// Never hold the first prompt for the startup lookup (~7 ms on
@@ -102,9 +102,9 @@ func (s *session) recallHistory() []string {
 func shortPath(p, home string) string {
 	if filepath.Separator == '\\' && strings.Contains(p, "\\") {
 		if home != "" && (strings.EqualFold(p, home) || strings.HasPrefix(strings.ToLower(p), strings.ToLower(home)+"\\")) {
-			return "~" + p[len(home):]
+			return shortWindows("~" + p[len(home):])
 		}
-		return p
+		return shortWindows(p)
 	}
 	if home != "" && (p == home || strings.HasPrefix(p, home+"/")) {
 		p = "~" + p[len(home):]
@@ -187,4 +187,14 @@ func gitHeadPath(dir string) string {
 			return ""
 		}
 	}
+}
+
+// shortWindows keeps the root and the last two folders once a path is deep:
+// C:\workspace\smart_ai_terminal\parry\cmd -> C:\...\parry\cmd.
+func shortWindows(p string) string {
+	parts := strings.Split(p, "\\")
+	if len(parts) <= 4 {
+		return p
+	}
+	return parts[0] + "\\...\\" + strings.Join(parts[len(parts)-2:], "\\")
 }

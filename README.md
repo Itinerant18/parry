@@ -61,6 +61,15 @@ Run `parry.exe` directly in CMD or PowerShell. For a Windows Terminal profile,
 run `.\contrib\windows-terminal\install.ps1 -Native -Executable .\parry.exe`.
 Omit both arguments for the existing WSL2 profile. [See the setup guide](docs/GETTING_STARTED.md#windows-terminal-desktop-setup).
 
+### Open a folder in parry
+
+`parry --dir <folder>` starts in that folder, and the tab or window title shows
+`parry — <folder>` and follows `cd`. Per-user, no admin rights:
+
+- **Windows:** `.\contrib\windows-terminal\install.ps1 -AddToPath -Executable .\parry.exe`, then type `parry` in any File Explorer address bar and press Enter. Add `-ContextMenu` for a right-click **Open in Parry** (`-UninstallContextMenu` removes it).
+- **macOS:** `sh contrib/macos/install-macos.sh` adds a Finder Quick Action.
+- **Linux:** `sh contrib/linux/install-linux.sh` adds a launcher and icon; `--file-manager` adds Nautilus and Dolphin right-click entries.
+
 Native Windows uses PowerShell with a CMD fallback. The AST gate enforces
 `:ro`. Windows has no kernel read-only sandbox, so `--auto-read` stays off
 and guarded read-only execution is blocked. Use WSL2 for sandboxed execution,

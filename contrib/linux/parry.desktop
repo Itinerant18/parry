@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Parry
+Comment=Safe terminal shell with command-risk checks
+Exec=parry
+Icon=parry
+Terminal=true
+Categories=System;TerminalEmulator;

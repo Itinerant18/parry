@@ -84,6 +84,8 @@ type session struct {
 	policy     safety.Policy
 	repoTools  []string
 	repoConfig string
+	// titledCWD is the folder last announced to the terminal (OSC title/cwd).
+	titledCWD string
 }
 
 func main() {
@@ -138,6 +140,7 @@ func main() {
 	prompt := flag.String("p", "", "Non-interactive machine mode: plan this prompt (requires --json)")
 	jsonOut := flag.Bool("json", false, "Print one JSON result object for -p")
 	showVersion := flag.Bool("version", false, "Print the version and exit")
+	dir := flag.String("dir", "", "Start in this directory")
 	usePTY := flag.Bool("pty", false, "Run raw [RW] shell commands in a persistent PTY shell (env, aliases and cwd persist)")
 	flag.Parse()
 	if *showVersion {
@@ -156,6 +159,12 @@ func main() {
 	if (*prompt != "") != *jsonOut {
 		fmt.Fprintln(os.Stderr, "-p and --json must be used together")
 		os.Exit(exitUsage)
+	}
+	if *dir != "" {
+		if err := enterDir(*dir); err != nil {
+			fmt.Fprintln(os.Stderr, "parry: --dir:", tui.Sanitize(err.Error()))
+			os.Exit(exitUsage)
+		}
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -368,6 +377,7 @@ func (s *session) readLine(prompt string, idle bool) (string, error) {
 
 func (s *session) loop() {
 	for {
+		s.syncTerminal(runtime.GOOS)
 		raw, err := s.readLine(s.prompt(), true)
 		if errors.Is(err, io.EOF) {
 			fmt.Println()
@@ -1025,4 +1035,14 @@ func (s *session) logEntry(e audit.Entry) {
 	if err := s.auditLogger.Log(e); err != nil {
 		fmt.Fprintln(os.Stderr, "Unable to append audit entry:", err)
 	}
+}
+
+// enterDir implements --dir: the path must exist and be a directory.
+func enterDir(dir string) error {
+	if fi, err := os.Stat(dir); err != nil {
+		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return os.Chdir(dir)
 }

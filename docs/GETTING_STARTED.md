@@ -211,6 +211,39 @@ Restart Windows Terminal and select **parry (native)**. The installer writes
 a separate [fragment](../contrib/windows-terminal/parry-native.json) and leaves
 the WSL profile alone.
 
+### Open a folder in parry
+
+`parry --dir <folder>` starts in an existing directory on every OS. On a
+terminal, parry sets the tab or window title to `parry — <folder>` at startup
+and after each `cd`, `pushd`, `popd` or `cd -`. It also reports the folder to
+the terminal (OSC 9;9 on Windows Terminal, OSC 7 on macOS and Linux) so
+Duplicate Tab, Split Pane and New Tab open in the same folder. Nothing is
+emitted when output is piped, `TERM=dumb`, or in `-p --json`, `check` and `mcp`.
+
+**Windows.** Run the installer from a checkout:
+
+```powershell
+.\contrib\windows-terminal\install.ps1 -AddToPath -Executable .\parry.exe
+.\contrib\windows-terminal\install.ps1 -ContextMenu
+```
+
+`-AddToPath` copies `parry.exe` to `%LOCALAPPDATA%\Programs\parry` and adds it
+to your user PATH. Type `parry` in any File Explorer address bar and press
+Enter to open parry in that folder (in Windows Terminal when it is your default
+terminal). `-ContextMenu` adds **Open in Parry** to folder and folder-background
+right-click menus under `HKCU` (Windows 11: **Show more options**); it launches
+`wt.exe -p "parry (native)" -d "%V"`, or `parry.exe --dir "%V"` without Windows
+Terminal. Remove it with `-UninstallContextMenu`.
+
+**macOS.** `sh contrib/macos/install-macos.sh` installs a Finder Quick Action.
+Right-click a folder, then **Quick Actions → Open in Parry**. Enable it under
+System Settings → Privacy & Security → Extensions → Finder if it is missing.
+Use `--uninstall` to remove it.
+
+**Linux.** `sh contrib/linux/install-linux.sh` installs `parry.desktop` and the
+icon under `~/.local/share`. Add `--file-manager` for a Nautilus script and a
+Dolphin service menu. Use `--uninstall` to remove everything.
+
 Commands use `pwsh.exe`, then Windows PowerShell, then `cmd.exe` in order of
 availability. PowerShell runs with `-NoProfile`. Commands start fresh processes.
 Parry keeps the directory and stack for standalone commands such as
