@@ -190,6 +190,17 @@ type DirectoryState struct {
 	stack   []string // saved directories, most recent last
 }
 
+// ChangeDirectory runs a standalone cd, pushd or popd without a shell or
+// the current directory. It lets a session leave a directory that was
+// deleted under it. ok is false for anything else.
+func (d *DirectoryState) ChangeDirectory(command, cwd string, stdout, stderr io.Writer) (Result, bool) {
+	args, ok := directoryArgs(command)
+	if !ok || args[0] == "dirs" {
+		return Result{NewCWD: cwd}, false
+	}
+	return d.builtin(args, cwd, stdout, stderr), true
+}
+
 func (d *DirectoryState) child(c *exec.Cmd) *exec.Cmd {
 	if d.prevCWD != "" {
 		c.Env = append(c.Environ(), "OLDPWD="+d.prevCWD)

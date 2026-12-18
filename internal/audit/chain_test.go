@@ -2,10 +2,12 @@ package audit
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestVerifyAuditCheckpoint(t *testing.T) {
@@ -105,5 +107,49 @@ func TestAuditHistoryMutation(t *testing.T) {
 				t.Fatalf("unexpected unanchored result: %v", err)
 			}
 		})
+	}
+}
+
+// A crash mid-append leaves a line without a newline. Appends refuse to
+// extend the chain until Repair moves the fragment aside; complete records
+// and the chain stay intact.
+func TestRepairTornFinalRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l := &Logger{Path: path}
+	for _, c := range []string{"ls", "pwd"} {
+		if err := l.Log(Entry{Route: "shell", Command: c, Approved: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if moved, err := l.Repair(time.Unix(1, 0)); err != nil || moved != "" {
+		t.Fatalf("clean log: moved=%q err=%v", moved, err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fragment := `{"timestamp":"2026-01-01T00:00:00Z","user_inp`
+	if _, err := f.WriteString(fragment); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if err := l.LogIntent(Entry{Route: "shell:intent", Command: "touch x", Approved: true}); !errors.Is(err, ErrTornRecord) {
+		t.Fatalf("append after torn line: %v", err)
+	}
+	if _, _, _, err := l.Verify(""); !errors.Is(err, ErrTornRecord) {
+		t.Fatalf("verify torn: %v", err)
+	}
+	moved, err := l.Repair(time.Unix(2, 0))
+	if err != nil || moved != path+".torn-2" {
+		t.Fatalf("repair: moved=%q err=%v", moved, err)
+	}
+	if b, _ := os.ReadFile(moved); string(b) != fragment {
+		t.Fatalf("quarantine holds %q", b)
+	}
+	if err := l.LogIntent(Entry{Route: "shell:intent", Command: "touch x", Approved: true}); err != nil {
+		t.Fatalf("append after repair: %v", err)
+	}
+	if count, _, _, err := l.Verify(""); err != nil || count != 3 {
+		t.Fatalf("verify after repair: count=%d err=%v", count, err)
 	}
 }

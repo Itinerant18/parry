@@ -10,9 +10,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 const maxRecordBytes = 2 << 20
+
+// ErrTornRecord means the log ends in a partial line, typically from a crash
+// mid-append. It blocks further appends until "parry audit repair" moves the
+// fragment aside, so a damaged chain is never extended silently.
+var ErrTornRecord = errors.New("incomplete final audit record (run: parry audit repair)")
 
 func checksum(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -33,7 +39,7 @@ func tail(f *os.File) ([]byte, error) {
 			return nil, err
 		}
 		if data[n-1] != '\n' {
-			return nil, errors.New("incomplete audit record")
+			return nil, ErrTornRecord
 		}
 		data = data[:n-1]
 		start := bytes.LastIndexByte(data, '\n') + 1
@@ -121,6 +127,9 @@ func (l *Logger) Verify(checkpoint string) (count, legacy int, head string, err 
 			break
 		}
 		var e Entry
+		if readErr == io.EOF {
+			return 0, 0, "", fmt.Errorf("audit line %d: %w", count+legacy+1, ErrTornRecord)
+		}
 		if readErr != nil || json.Unmarshal(line, &e) != nil || e.Timestamp == "" {
 			return 0, 0, "", fmt.Errorf("invalid audit line %d", count+legacy+1)
 		}
@@ -146,4 +155,51 @@ func (l *Logger) Verify(checkpoint string) (count, legacy int, head string, err 
 		return 0, legacy, "", errors.New("no linked audit records")
 	}
 	return count, legacy, head, nil
+}
+
+// Repair moves an incomplete final line (no trailing newline) into a private
+// "<log>.torn-<unix time>" file and truncates the log after its last complete
+// record. Complete records are never rewritten. It returns the quarantine
+// path, or "" when the log already ends cleanly. Run Verify afterwards.
+func (l *Logger) Repair(now time.Time) (string, error) {
+	f, err := openAuditModify(l.Path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	if err := lockLog(f, true); err != nil {
+		return "", err
+	}
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return "", err
+	}
+	size := info.Size()
+	// The fragment is shorter than one record; search back for its start.
+	window := min(size, int64(maxRecordBytes)*2)
+	data := make([]byte, window)
+	if _, err := f.ReadAt(data, size-window); err != nil {
+		return "", err
+	}
+	if data[len(data)-1] == '\n' {
+		return "", nil
+	}
+	start := bytes.LastIndexByte(data, '\n') + 1
+	if start == 0 && window < size {
+		return "", errors.New("incomplete audit record is too large to repair")
+	}
+	cut := size - window + int64(start)
+	quarantine := fmt.Sprintf("%s.torn-%d", l.Path, now.Unix())
+	q, err := createPrivate(quarantine)
+	if err != nil {
+		return "", err
+	}
+	_, err = q.Write(data[start:])
+	if err = errors.Join(err, q.Sync(), q.Close()); err != nil {
+		return "", err
+	}
+	if err := f.Truncate(cut); err != nil {
+		return "", err
+	}
+	return quarantine, f.Sync()
 }

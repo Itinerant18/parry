@@ -129,7 +129,7 @@ var (
 
 	sensitivePathPrefixes = []string{
 		"/etc/", "/usr/", "/bin/", "/sbin/", "/System/", "/Library/", "/boot/", "/dev/",
-		".ssh", ".zshrc", ".bashrc", ".bash_profile", ".aws",
+		".ssh", "authorized_keys", ".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile", ".aws",
 		".git/hooks", ".git/config",
 	}
 )
@@ -641,7 +641,7 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 	// 7. Subcommand-aware tools
 	switch bin {
 	case "awk", "gawk", "sed", "curl", "base64", "find", "date", "tree", "rg", "fd", "yq",
-		"bat", "batcat", "ncdu", "xxd", "dust", "zless", "rsync", "ip", "ifconfig", "sysctl",
+		"bat", "batcat", "ncdu", "xxd", "dust", "zless", "rsync", "ip", "ifconfig", "sysctl", "ag",
 		"sort", "uniq", "git", "file", "ss", "history", "less", "more":
 		for i, lit := range restLits {
 			if lit == "" && restArgs[i] != "''" && restArgs[i] != "\"\"" {
@@ -727,6 +727,10 @@ func (a *analyzer) classifyCommandTokens(args []string, lits []string, depth int
 		return
 	}
 	if mutatingBinaries[bin] {
+		if target := a.sensitiveWriteTarget(bin, restLits); target != "" {
+			a.escalate(RiskDestructive, bin+" writes to sensitive path: "+target)
+			return
+		}
 		a.escalate(RiskMutating, "Mutating command: "+bin)
 		return
 	}
@@ -1060,6 +1064,50 @@ func arithmeticIndexSafe(expr syntax.ArithmExpr) bool {
 	return arithmeticConstant(expr)
 }
 
+// sensitiveWriteTarget returns a protected path that a file-mutating command
+// writes, or "". Copy-style tools only write their destination (the last
+// operand or -t DIR), so reading /etc/hosts into a project stays MUTATING.
+func (a *analyzer) sensitiveWriteTarget(bin string, args []string) string {
+	var targets []string
+	switch bin {
+	case "cd", "pushd", "popd", "export", "open", "xdg-open", "explorer.exe", "pbcopy", "xclip", "mktemp",
+		"brew", "npm", "pnpm", "yarn", "pip", "pip3", "uv", "go", "cargo", "make":
+		return ""
+	case "cp", "ln", "install", "rsync", "scp":
+		var operands []string
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			switch {
+			case arg == "-t" || arg == "--target-directory":
+				if i+1 < len(args) {
+					targets = append(targets, args[i+1])
+					i++
+				}
+			case strings.HasPrefix(arg, "--target-directory="):
+				targets = append(targets, strings.TrimPrefix(arg, "--target-directory="))
+			case !strings.HasPrefix(arg, "-"):
+				operands = append(operands, arg)
+			}
+		}
+		if len(operands) > 0 {
+			targets = append(targets, operands[len(operands)-1])
+		}
+	default:
+		// mkdir, touch, tee, mv (moving a key away is destructive too), ...
+		for _, arg := range args {
+			if !strings.HasPrefix(arg, "-") {
+				targets = append(targets, arg)
+			}
+		}
+	}
+	for _, t := range targets {
+		if t != "" && (isSensitivePath(t) || a.protectedByPolicy(t)) {
+			return t
+		}
+	}
+	return ""
+}
+
 func isSensitivePath(target string) bool {
 	target = path.Clean(target)
 	for _, prefix := range sensitivePathPrefixes {
@@ -1341,8 +1389,12 @@ func (a *analyzer) checkArgumentTraps(bin string, raws, lits []string) {
 			a.escalate(RiskMutating, "yq may write output files")
 		}
 	case "rg":
-		if hasShortOrLongFlag(lits, 0, "--pre") || hasShortOrLongFlag(lits, 'z', "--search-zip") {
+		if hasShortOrLongFlag(lits, 0, "--pre") || hasShortOrLongFlag(lits, 'z', "--search-zip") || hasShortOrLongFlag(lits, 0, "--hostname-bin") {
 			a.escalate(RiskUnknownEscalated, "rg can invoke external programs")
+		}
+	case "ag":
+		if hasShortOrLongFlag(lits, 0, "--pager") {
+			a.escalate(RiskUnknownEscalated, "ag can invoke a custom pager")
 		}
 	case "fd":
 		if hasShortOrLongFlag(lits, 'x', "--exec") || hasShortOrLongFlag(lits, 'X', "--exec-batch") {

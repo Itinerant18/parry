@@ -81,6 +81,11 @@ func classify(raw string, wait bool) Decision {
 
 	shell := Decision{Kind: RouteShell, Payload: trimmed}
 	ai := Decision{Kind: RouteAI, Payload: trimmed}
+	// A pasted multi-line block is a script (heredocs, comments, compound
+	// commands). Prefix it with ? to ask the AI instead.
+	if strings.Contains(trimmed, "\n") {
+		return shell
+	}
 	fields := strings.Fields(trimmed)
 
 	// Handle natural-language "find all ..." vs POSIX "find . -name ..."

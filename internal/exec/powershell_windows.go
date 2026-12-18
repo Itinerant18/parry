@@ -187,7 +187,11 @@ func (p *PowerShell) RunRaw(ctx context.Context, d *DirectoryState, command, cwd
 		p.Close()
 		return failureTo(stderr, cwd, 1, errors.New("invalid PowerShell response"))
 	}
-	if next != cwd {
+	// PowerShell reports the long spelling of an 8.3 path (RUNNER~1). The
+	// same directory must not count as a change or cd - would toggle.
+	if strings.EqualFold(longPath(next), longPath(cwd)) {
+		next = cwd
+	} else {
 		if info, err := os.Stat(next); err != nil || !info.IsDir() {
 			p.Close()
 			return failureTo(stderr, cwd, 1, errors.New("PowerShell left the filesystem"))
@@ -240,4 +244,19 @@ func (s *powerStream) consume(b, prefix []byte) error {
 	s.payload, s.done = strings.TrimSuffix(string(frame), "\r"), true
 	_, err := s.dst.Write(rest)
 	return err
+}
+
+// longPath expands 8.3 short names (C:\PROGRA~1) to their long spelling.
+// It returns the input unchanged when Windows cannot resolve it.
+func longPath(p string) string {
+	in, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return p
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(in, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return p
+	}
+	return windows.UTF16ToString(buf[:n])
 }

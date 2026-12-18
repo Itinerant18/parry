@@ -97,8 +97,11 @@ func main() {
 		case "preview":
 			os.Exit(previewCommand(os.Args[2:], os.Stdout))
 		case "audit":
+			if len(os.Args) == 3 && os.Args[2] == "repair" {
+				os.Exit(auditRepair(os.Stdout, os.Stderr))
+			}
 			if (len(os.Args) != 3 && len(os.Args) != 4) || os.Args[2] != "verify" {
-				fmt.Fprintln(os.Stderr, "usage: parry audit verify [previous-checkpoint]")
+				fmt.Fprintln(os.Stderr, "usage: parry audit verify [previous-checkpoint] | parry audit repair")
 				os.Exit(exitUsage)
 			}
 			checkpoint := ""
@@ -137,7 +140,7 @@ func main() {
 	provider := flag.String("provider", "", "AI provider: "+llm.Providers+" or none (PARRY_PROVIDER; default ollama)")
 	model := flag.String("model", "", "Model name (PARRY_MODEL)")
 	apiBase := flag.String("api-base", "", "Provider API base URL (PARRY_API_BASE)")
-	timeoutSec := flag.Int("timeout", 30, "Timeout in seconds for AI commands and Windows PowerShell worker commands")
+	timeoutSec := flag.Int("timeout", 30, "Timeout in seconds for AI-generated commands")
 	autoRead := flag.Bool("auto-read", false, "Auto-run READ_ONLY AI commands inside the OS kernel sandbox (disabled without one)")
 	prompt := flag.String("p", "", "Non-interactive machine mode: plan this prompt (requires --json)")
 	jsonOut := flag.Bool("json", false, "Print one JSON result object for -p")
@@ -227,9 +230,8 @@ func main() {
 		}
 		return
 	}
-	client, err := core.Connect(cfg)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	client, ok := connectOrWarn(cfg, *prompt != "", os.Stderr)
+	if !ok {
 		os.Exit(exitUsage)
 	}
 	logger, err := audit.NewDefaultLogger()
@@ -612,6 +614,9 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 	if s.planOnly && route == "shell" {
 		fmt.Println("Proposed command:", shown(cmd))
 	}
+	if s.cwdDeleted(raw, cmd, route) {
+		return false
+	}
 	failed := map[string]bool{}
 	for attempts := 0; ; attempts++ {
 		v, a := s.authorize(raw, cmd, route, rollback)
@@ -619,7 +624,7 @@ func (s *session) handleShellCommand(raw, cmd, route, rollback string) bool {
 			return false
 		}
 		timeout := s.timeout
-		if route == "shell" && !s.usePowerShell(a, false) {
+		if route == "shell" {
 			timeout = 0
 		}
 		res, err := s.execute(a, cmd, timeout, false)
@@ -1053,4 +1058,67 @@ func enterDir(dir string) error {
 		return fmt.Errorf("%s is not a directory", dir)
 	}
 	return os.Chdir(dir)
+}
+
+// connectOrWarn keeps the shell usable when AI setup is broken: a missing,
+// unreadable or corrupt credential (or any other provider error) disables
+// AI with a warning instead of exiting before the prompt. Machine mode (-p)
+// exists only to plan, so it still fails.
+func connectOrWarn(cfg llm.Config, machine bool, stderr io.Writer) (llm.Connector, bool) {
+	client, err := core.Connect(cfg)
+	if err == nil {
+		return client, true
+	}
+	if machine {
+		_, _ = fmt.Fprintln(stderr, err)
+		return nil, false
+	}
+	_, _ = fmt.Fprintln(stderr, tui.Warn("AI unavailable: "+tui.Sanitize(redact.Scrub(err.Error()))+". Shell works normally; run :setup to fix."))
+	return nil, true
+}
+
+// auditRepair quarantines a torn final line, then verifies what remains.
+func auditRepair(stdout, stderr io.Writer) int {
+	logger, err := audit.NewDefaultLogger()
+	var moved string
+	if err == nil {
+		moved, err = logger.Repair(time.Now())
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "parry audit:", err)
+		return exitDenied
+	}
+	if moved == "" {
+		_, _ = fmt.Fprintln(stdout, "Audit log ends with a complete record. Nothing to repair.")
+	} else {
+		_, _ = fmt.Fprintf(stdout, "Moved an incomplete final record to %s.\n", moved)
+	}
+	count, legacy, head, err := logger.Verify("")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "parry audit:", err)
+		return exitDenied
+	}
+	_, _ = fmt.Fprintf(stdout, "Verified %d linked records. Skipped %d legacy records.\nCheckpoint %s\n", count, legacy, head)
+	return 0
+}
+
+// cwdDeleted handles a working directory removed under the session. Every
+// launch is bound to the directory, so nothing else can run until the user
+// leaves it: cd, pushd and popd still work (they need no shell and change
+// only Parry's own directory), anything else gets a clear hint.
+func (s *session) cwdDeleted(raw, cmd, route string) bool {
+	if _, err := os.Stat(s.cwd); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	v := safety.AnalyzeNative(cmd, false, s.policy)
+	if v.ApprovalPolicy != safety.PolicyHardBlock && !s.planOnly {
+		if res, ok := s.directories.ChangeDirectory(cmd, s.cwd, os.Stdout, os.Stderr); ok {
+			s.cwd = res.NewCWD
+			s.recordHistory(cmd, res.ExitCode)
+			s.logEntry(audit.Entry{UserInput: raw, Route: route, Command: cmd, Verdict: v, Approved: true, ExitCode: res.ExitCode, Decision: "deleted_cwd_change"})
+			return true
+		}
+	}
+	fmt.Println(tui.Warn("Current directory no longer exists: " + tui.Sanitize(s.cwd) + ". Run cd ~ or cd <path>."))
+	return true
 }

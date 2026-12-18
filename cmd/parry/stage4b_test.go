@@ -417,7 +417,7 @@ func TestPowerShellOnlyForRawReadWriteCommands(t *testing.T) {
 	f := setup(t, "y\n")
 	var shared []string
 	f.rawPowerShell = func(_ context.Context, cmd, cwd string, timeout time.Duration) exec.Result {
-		if timeout != f.timeout {
+		if timeout != 0 { // raw commands are never cut off by the AI timeout
 			t.Errorf("worker timeout = %v", timeout)
 		}
 		shared = append(shared, cmd)

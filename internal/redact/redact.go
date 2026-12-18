@@ -26,8 +26,11 @@ var secretPatterns = []*regexp.Regexp{
 	// Slack tokens (bot, user, app-level)
 	regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}`),
 	regexp.MustCompile(`\bxapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+`),
-	// Google API keys and OAuth access tokens
+	// Google API keys (including AQ.-prefixed Gemini keys) and OAuth access tokens
 	regexp.MustCompile(`\bAIza[0-9A-Za-z\-_]{35}`),
+	regexp.MustCompile(`\bAQ\.[0-9A-Za-z_-]{20,}`),
+	// NVIDIA NIM / build.nvidia.com keys
+	regexp.MustCompile(`\bnvapi-[0-9A-Za-z_-]{20,}`),
 	regexp.MustCompile(`\bya29\.[0-9A-Za-z_-]+`),
 	// JWT tokens
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`),
@@ -35,6 +38,17 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)((?:proxy-)?authorization:\s*(?:bearer|basic|token)\s+)[^\s"']+`),
 	// Credentials in URLs, including non-HTTP schemes (postgres, redis, etc.)
 	regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^/\s:@]*:)[^/\s@]+(@)`),
+}
+
+// prefixedSecrets keep a recognizable prefix and hide the value that follows:
+// a bare Bearer token, secret-bearing CLI flags, setx of a secret variable
+// and curl/wget -u user:password.
+var prefixedSecrets = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{20,}`),
+	regexp.MustCompile(`(?i)((?:^|\s)--?(?:api[-_]?key|access[-_]?token|auth[-_]?token|token|secret|password|passwd)(?:\s+|=)["']?)[^\s"']+`),
+	regexp.MustCompile(`(?i)(\bsetx\s+["']?[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASS|PWD|AUTH|CRED)[A-Z0-9_]*["']?\s+["']?)[^\s"']+`),
+	// Only HTTP clients: docker run -u 1000:1000 is a uid, not a password.
+	regexp.MustCompile(`(?i)(\b(?:curl|wget|http|xh)(?:\.exe)?\s(?:[^|;&\n]*\s)?(?:-u|--user)(?:\s+|=)["']?[^\s:"']+:)[^\s"']+`),
 }
 
 var passwordRe = regexp.MustCompile(`(?i)PASS|PWD|TOKEN|SECRET|CRED`)
@@ -54,6 +68,10 @@ func Scrub(input string) string {
 			}
 			return "[REDACTED]"
 		})
+	}
+
+	for _, re := range prefixedSecrets {
+		out = re.ReplaceAllString(out, "${1}[REDACTED]")
 	}
 
 	out = assignmentRe.ReplaceAllStringFunc(out, func(match string) string {

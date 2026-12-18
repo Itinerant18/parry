@@ -27,7 +27,8 @@ func TestPowerShellSession(t *testing.T) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			t.Log("shell:", path)
 			p := &PowerShell{Path: path}
-			root := t.TempDir()
+			// CI's TEMP is an 8.3 path (RUNNER~1); PowerShell reports long names.
+			root := longPath(t.TempDir())
 			t.Cleanup(p.Close)
 			cwd := root
 			var d DirectoryState
@@ -149,5 +150,28 @@ func TestPowerShellSplitMarker(t *testing.T) {
 	}
 	if !s.done || s.payload != "0:cGF0aA==" || buf.String() != data || s.tail.String() != data[len(data)-maxCaptureBytes:] {
 		t.Fatal("lost output, leaked marker or exceeded capture bound")
+	}
+}
+
+// An 8.3 launch directory is the same directory PowerShell reports in its
+// long spelling: no change, and cd - must not toggle between the two.
+func TestPowerShellShortPathIsNotADirectoryChange(t *testing.T) {
+	long := filepath.Join(longPath(t.TempDir()), "long directory name")
+	if err := os.Mkdir(long, 0700); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := windows.UTF16PtrFromString(long)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetShortPathName(in, &buf[0], uint32(len(buf)))
+	short := windows.UTF16ToString(buf[:n])
+	if err != nil || short == long {
+		t.Skip("8.3 names are disabled on this volume")
+	}
+	p := &PowerShell{Path: shell.Path()}
+	t.Cleanup(p.Close)
+	var d DirectoryState
+	r := p.RunRaw(t.Context(), &d, "$x = 1", short, 12*time.Second, io.Discard, io.Discard, safety.Policy{})
+	if r.ExitCode != 0 || r.NewCWD != short || d.prevCWD != "" {
+		t.Fatalf("short cwd %q became %q (prev %q)", short, r.NewCWD, d.prevCWD)
 	}
 }

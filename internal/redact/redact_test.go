@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -74,5 +75,60 @@ func TestEntropyAndPlainText(t *testing.T) {
 	const plain = "git status --short\nno changes"
 	if Scrub(plain) != plain {
 		t.Fatal("plain command changed")
+	}
+}
+
+// Every provider key shape, in every form a user or tool might write it,
+// must leave no 12-character run of the key behind. The keys are fake.
+func TestScrubProviderKeyForms(t *testing.T) {
+	// Built at run time from a prefix and filler so no complete key-shaped
+	// literal sits in the source for secret scanners to flag.
+	fill := strings.Repeat("Ab1Cd2Ef3Gh4", 8)
+	key := func(prefix string, n int) string { return prefix + fill[:n] }
+	keys := map[string]string{
+		"gemini-AIza":   key("AIza"+"Sy", 33),
+		"gemini-AQ":     key("AQ"+".", 48),
+		"openrouter":    key("sk-"+"or-v1-", 64),
+		"openai-proj":   key("sk-"+"proj-", 44),
+		"openai-legacy": key("sk"+"-", 48),
+		"anthropic":     key("sk-"+"ant-api03-", 48),
+		"deepseek":      key("sk"+"-", 32),
+		"dashscope":     key("sk"+"-", 30),
+		"nvidia":        key("nv"+"api-", 64),
+		"moonshot":      key("sk"+"-", 50),
+	}
+	forms := []string{
+		"%s", "my key is %s ok", "line1\nkey\n%s\nline3", "echo %s | clip",
+		"curl https://generativelanguage.googleapis.com/v1beta/models?key=%s",
+		"https://host/v1/models/x:generateContent?key=%s&alt=sse",
+		"https://host/path?api_key=%s", "https://host/path?token=%s", "https://host/path?access_token=%s",
+		`curl -H "Authorization: Bearer %s" https://api`, `curl -H "x-api-key: %s" https://api`,
+		`curl -H "x-goog-api-key: %s" https://api`, `curl -H 'api-key: %s' https://api`, `Bearer %s`,
+		`$env:GEMINI_API_KEY = "%s"`, `$env:GEMINI_API_KEY="%s"`, `export NVIDIA_API_KEY=%s`,
+		`setx OPENROUTER_API_KEY %s`, `set NVIDIA_API_KEY=%s`, `$headers = @{ Authorization = "Bearer %s" }`,
+		`{"api_key":"%s"}`, `{"apiKey": "%s"}`, `{"key": "%s"}`, `{"Authorization": "Bearer %s"}`,
+		`Get "https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent?key=%s": dial tcp: connection refused`,
+		`parry --api-key %s`, `--token %s`, `curl -u user:%s https://api`, `https://user:%s@host/path`,
+		`Invoke-RestMethod -Headers @{"x-api-key"="%s"} https://api`, `password %s`, `KEY %s`,
+	}
+	for name, key := range keys {
+		for _, f := range forms {
+			out := Scrub(fmt.Sprintf(f, key))
+			for i := 0; i+12 <= len(key); i++ {
+				if strings.Contains(out, key[i:i+12]) {
+					t.Errorf("%s leaked in %q: %q", name, f, out)
+					break
+				}
+			}
+		}
+	}
+	// Ordinary text keeps its meaning.
+	for _, plain := range []string{
+		"docker run -u 1000:1000 alpine id", "how do bearer tokens work", "git log --format=%H",
+		"explain bearer authentication", "curl -s https://example.com",
+	} {
+		if got := Scrub(plain); got != plain {
+			t.Errorf("Scrub(%q) = %q", plain, got)
+		}
 	}
 }

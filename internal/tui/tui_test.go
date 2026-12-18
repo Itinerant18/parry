@@ -227,7 +227,7 @@ func TestLineEditing(t *testing.T) {
 	}
 	// Pasted control characters never reach the line.
 	m = feed(newLine("> ", true, nil), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ls\n\x1b[2Jrm"), Paste: true})
-	if m.value() != "ls; [2Jrm" {
+	if m.value() != "ls\n[2Jrm" {
 		t.Fatalf("paste: %q", m.value())
 	}
 	m = feed(newLine("> ", true, nil), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(strings.Repeat("x", maxLine+10))})
@@ -242,14 +242,14 @@ func TestMultilinePaste(t *testing.T) {
 		for _, part := range parts {
 			m = feed(m, tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune(part)})
 		}
-		if m.done || m.value() != "echo one; echo two" {
+		if m.done || m.value() != "echo one\necho two" {
 			t.Fatalf("split paste %q produced %q", parts, m.value())
 		}
 	}
 	for _, sep := range []string{"\n", "\r", "\r\n"} {
 		paste := tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("$key = \"abc\"" + sep + "$res = 123" + sep)}
 		m := feed(newPrompt(LineOptions{}), paste)
-		if m.done || m.value() != "$key = \"abc\"; $res = 123" || m.cur != len(m.buf) {
+		if m.done || m.value() != "$key = \"abc\"\n$res = 123" || m.cur != len(m.buf) {
 			t.Fatalf("paste %q: %q done=%t", sep, m.value(), m.done)
 		}
 		if !feed(m, enter).done {
@@ -309,3 +309,44 @@ func TestLongLineWrapsInsteadOfClipping(t *testing.T) {
 }
 
 func lipglossWidth(s string) int { return lipgloss.Width(s) }
+
+// Pasted scripts keep their shape: heredoc bodies stay data, comments end at
+// the newline, compound commands and pipelines stay valid, and backslash
+// continuations join. Blank lines and CRLF survive as single breaks.
+func TestPasteKeepsShellStructure(t *testing.T) {
+	for _, tc := range []struct{ paste, want string }{
+		{"cat <<EOF\nhello\nEOF", "cat <<EOF\nhello\nEOF"},
+		{"# build the project\ngo build ./...", "# build the project\ngo build ./..."},
+		{"if true; then\n  echo yes\nfi", "if true; then\n  echo yes\nfi"},
+		{"ls |\n  wc -l", "ls |\n  wc -l"},
+		{"docker run \\\n  --rm \\\n  alpine ls", "docker run   --rm   alpine ls"},
+		{"echo a\\\\\necho b", "echo a\\\\\necho b"},
+		{"a\r\n\r\nb\r\n", "a\n\nb"},
+		{"\n\nls", "ls"},
+	} {
+		m := feed(newPrompt(LineOptions{}), tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune(tc.paste)})
+		if m.done || m.value() != tc.want {
+			t.Errorf("paste %q = %q, want %q", tc.paste, m.value(), tc.want)
+		}
+	}
+	// A continuation split across two console reads still joins.
+	m := feed(newPrompt(LineOptions{}), tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("make \\\n")},
+		tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("all")})
+	if m.value() != "make all" {
+		t.Errorf("split continuation: %q", m.value())
+	}
+	// Rendering a multi-line buffer never panics and shows each line.
+	m = feed(newPrompt(LineOptions{Prompt: "> "}), tea.WindowSizeMsg{Width: 20}, tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("echo one\necho two")}, tea.KeyMsg{Type: tea.KeyLeft})
+	if v := m.View(); !strings.Contains(v, "echo one\n") || !strings.Contains(v, "echo tw") {
+		t.Errorf("view %q", v)
+	}
+	// Answers and secrets never take newlines.
+	for _, secret := range []bool{false, true} {
+		a := newLine("", false, nil)
+		a.secret = secret
+		a = feed(a, tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("ab\ncd")})
+		if a.value() != "abcd" || a.done {
+			t.Errorf("answer secret=%t: %q", secret, a.value())
+		}
+	}
+}

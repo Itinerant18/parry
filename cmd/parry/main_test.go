@@ -532,3 +532,59 @@ func TestShownQuotesControlBytes(t *testing.T) {
 		t.Fatalf("hidden text reached display: %q", got)
 	}
 }
+
+// A broken credential must not stop parry before the prompt (shell-only),
+// but machine mode still fails because it can only plan.
+func TestConnectOrWarnDegradesToShellOnly(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("PARRY_API_KEY", "")
+	if err := os.MkdirAll(filepath.Join(dir, "parry"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "parry", "credentials"), []byte(`{"GEMINI_API_KEY":"AQ.trunc`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := llm.Config{Provider: "gemini", APIKeyEnv: "GEMINI_API_KEY"}
+	var stderr strings.Builder
+	client, ok := connectOrWarn(cfg, false, &stderr)
+	if !ok || client != nil || !strings.Contains(stderr.String(), "AI unavailable") || !strings.Contains(stderr.String(), "Shell works normally") {
+		t.Fatalf("interactive: ok=%t client=%v stderr=%q", ok, client, stderr.String())
+	}
+	stderr.Reset()
+	if _, ok := connectOrWarn(cfg, true, &stderr); ok || stderr.Len() == 0 {
+		t.Fatalf("machine mode must fail: ok=%t stderr=%q", ok, stderr.String())
+	}
+	if client, ok := connectOrWarn(llm.Config{Provider: "none"}, false, &stderr); !ok || client != nil {
+		t.Fatal("provider none")
+	}
+}
+
+// A directory deleted under the session must not trap it: cd still leaves,
+// anything else gets a clear hint and launches nothing.
+func TestDeletedWorkingDirectory(t *testing.T) {
+	f := setup(t, "")
+	parent := f.cwd
+	gone := filepath.Join(parent, "gone")
+	if err := os.Mkdir(gone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.cwd = gone
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	out := stdout(t, func() { f.handleShellCommand("ls", "ls", "shell", "") })
+	if len(f.launches) != 0 || !strings.Contains(out, "no longer exists") || f.cwd != gone {
+		t.Fatalf("ls in deleted dir: launches=%v out=%q cwd=%q", f.launches, out, f.cwd)
+	}
+	f.handleShellCommand("cd ..", "cd ..", "shell", "")
+	if f.cwd != parent || len(f.launches) != 0 {
+		t.Fatalf("cd .. left cwd %q, want %q", f.cwd, parent)
+	}
+	// Normal directories are unaffected.
+	f.handleShellCommand("ls", "ls", "shell", "")
+	if len(f.launches) != 1 {
+		t.Fatalf("ls after escape: %v", f.launches)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -28,7 +29,8 @@ type lineModel struct {
 	cur        int             // cursor index into buf
 	width      int             // terminal columns; 0 until the first WindowSizeMsg
 	idle       bool            // the main prompt: Ctrl+C clears instead of canceling
-	pasteBreak bool            // a pasted newline at a console read boundary
+	pasteBreak int             // pasted newlines not yet inserted (deferred until more text)
+	pasteCR    bool            // the last pasted rune was \r, so a following \n is the same break
 	secret     bool            // mask every frame, including submit and cancel
 	load       func() []string // history, loaded on the first Ctrl+R only
 	history    []string        // oldest first
@@ -142,7 +144,7 @@ func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		key.Type = tea.KeyRunes
 	}
 	if key.Type != tea.KeyRunes && key.Type != tea.KeySpace {
-		m.pasteBreak = false
+		m.pasteBreak, m.pasteCR = 0, false
 	}
 	if m.searching {
 		return m.updateSearch(key)
@@ -227,31 +229,38 @@ func (m lineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// Join pasted commands into one editable line. Defer a separator until
-// more text arrives, even across reads. A trailing clipboard newline
-// alone must not change routing or act like Enter.
+// insert adds typed or pasted runes at the cursor. At the main prompt a
+// pasted multi-line command keeps its newlines, so heredocs, comments,
+// pipelines and compound commands reach the shell exactly as written. A
+// backslash (or a PowerShell backtick) before a newline is a continuation and
+// is joined. A newline is inserted only once more text follows, even across
+// reads, so a trailing clipboard newline never acts like Enter. Answers,
+// secrets and pickers never take newlines.
 func (m *lineModel) insert(rs []rune) {
 	clean := make([]rune, 0, min(len(rs), maxLine))
+	multiline := m.idle && !m.secret
 	for _, r := range rs {
 		if len(clean) >= maxLine-len(m.buf) {
 			break
 		}
 		switch {
+		case r == '\n' && m.pasteCR:
+			m.pasteCR = false // \r\n is one line break
 		case r == '\r' || r == '\n':
-			m.pasteBreak = m.idle && !m.secret && m.cur+len(clean) > 0
+			m.pasteCR = r == '\r'
+			if multiline && m.cur+len(clean) > 0 {
+				m.pasteBreak++
+			}
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			m.pasteCR = false
 			continue
 		default:
-			if m.pasteBreak {
-				prev := clean
-				if len(prev) == 0 {
-					prev = m.buf[:m.cur]
+			m.pasteCR = false
+			for ; m.pasteBreak > 0; m.pasteBreak-- {
+				if m.continuation(&clean) {
+					continue
 				}
-				if prev[len(prev)-1] != ';' {
-					clean = append(clean, ';')
-				}
-				clean = append(clean, ' ')
-				m.pasteBreak = false
+				clean = append(clean, '\n')
 			}
 			clean = append(clean, r)
 		}
@@ -259,6 +268,34 @@ func (m *lineModel) insert(rs []rune) {
 	clean = clean[:max(min(len(clean), maxLine-len(m.buf)), 0)]
 	m.buf = append(m.buf[:m.cur], append(clean, m.buf[m.cur:]...)...)
 	m.cur += len(clean)
+}
+
+// continuation removes a line-continuation marker before a pasted newline
+// and reports whether it did. An escaped backslash (\\) is not a marker.
+func (m *lineModel) continuation(clean *[]rune) bool {
+	prev := func(i int) rune {
+		if n := len(*clean); i < n {
+			return (*clean)[n-1-i]
+		} else if j := m.cur - 1 - (i - n); j >= 0 {
+			return m.buf[j]
+		}
+		return 0
+	}
+	last := prev(0)
+	marker := last == '\\' && prev(1) != '\\'
+	if runtime.GOOS == "windows" {
+		marker = marker || last == '`'
+	}
+	if !marker {
+		return false
+	}
+	if n := len(*clean); n > 0 {
+		*clean = (*clean)[:n-1]
+	} else {
+		m.deleteAt(m.cur - 1)
+		m.cur--
+	}
+	return true
 }
 
 func (m *lineModel) deleteAt(i int) {
@@ -395,6 +432,15 @@ func (m lineModel) render(cursor bool) string {
 			} else {
 				ch = string(m.buf[i])
 			}
+		}
+		if ch == "\n" {
+			// A pasted multi-line command: continue on the next row.
+			if cursor && i == m.cur {
+				b.WriteString(cursorCell(" "))
+			}
+			b.WriteString("\n")
+			col = 0
+			continue
 		}
 		w := lipgloss.Width(ch)
 		if m.width > 0 && col+w > m.width {

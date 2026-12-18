@@ -25,12 +25,16 @@ func privateDescriptor(sid *windows.SID, dir bool) (*windows.SECURITY_DESCRIPTOR
 }
 
 func open(path string, dir bool, mode uint32) (*os.File, error) {
+	return openAccess(path, dir, mode, 0)
+}
+
+func openAccess(path string, dir bool, mode, extra uint32) (*os.File, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
 	flags := uint32(windows.FILE_FLAG_OPEN_REPARSE_POINT)
-	access := uint32(windows.GENERIC_READ)
+	access := uint32(windows.GENERIC_READ) | extra
 	create := mode != windows.OPEN_EXISTING
 	var sa *windows.SecurityAttributes
 	if create {
@@ -168,6 +172,16 @@ func Directory(path string, create bool) error {
 }
 func Read(path string) (*os.File, error)   { return open(path, false, windows.OPEN_EXISTING) }
 func Append(path string) (*os.File, error) { return open(path, false, windows.OPEN_ALWAYS) }
+
+// Modify opens an existing private file for reading and writing, e.g. to
+// truncate an incomplete trailing record.
+func Modify(path string) (*os.File, error) {
+	return openAccess(path, false, windows.OPEN_EXISTING, windows.GENERIC_WRITE)
+}
+
+// Create makes a new private file with exactly this name; it never opens an
+// existing one.
+func Create(path string) (*os.File, error) { return open(path, false, windows.CREATE_NEW) }
 
 // Temp creates a private sibling without opening an existing name.
 func Temp(dir string) (*os.File, error) {

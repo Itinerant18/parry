@@ -240,3 +240,19 @@ func TestFileCommandsWithoutPath(t *testing.T) {
 		}
 	}
 }
+
+// A pasted multi-line block is a script for the shell, never an AI prompt,
+// unless the user asks with ?.
+func TestMultilineInputRoutesToShell(t *testing.T) {
+	for _, in := range []string{"# build it\ngo build ./...", "show me\nbig files", "cat <<EOF\nhi\nEOF"} {
+		if d := Classify(in); d.Kind != RouteShell || d.Payload != in {
+			t.Errorf("%q: %+v", in, d)
+		}
+	}
+	if d := Classify("? show me\nbig files"); d.Kind != RouteAI {
+		t.Errorf("? prefix: %+v", d)
+	}
+	if d := Classify("show me big files"); d.Kind != RouteAI {
+		t.Errorf("single line English: %+v", d)
+	}
+}
