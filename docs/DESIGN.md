@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Date:** December 15, 2026  
-**Scope:** Visual tokens, prompt anatomy, Bubble Tea (`v0.2`) component layouts, micro-copy grammar, accessibility, and `v0.3` GPU GUI translation.
+**Scope:** Visual tokens, prompt anatomy, Bubble Tea component layouts, command review copy and accessibility in the terminal.
 
 ## 1. Design Philosophy
 
@@ -145,10 +145,3 @@ Command exited with code 1. Diagnosing...
 - **`NO_COLOR` & `TERM=dumb`:** Automatically disable ANSI color escapes and animated spinners, falling back to plain static text and bracketed badges (`[MUTATING]`).
 - **Copy-Paste Cleanliness:** Because cards use only a left `│` gutter (never a right-side border) and print the raw proposed command on a clean line, selecting and copying a command never drags box-drawing characters along.
 - **Resize Resilience (`SIGWINCH`):** In `v0.2`, Bubble Tea listens to `tea.WindowSizeMsg` and reflows token explanations and checkbox rows dynamically; during Path B TTY handoff (`vim`/`htop`), `SIGWINCH` passes straight to the child process.
-
-## 8. `v0.3` Native GPU GUI Design Translation (`GPUI` + `libghostty-vt`)
-
-When the optional Rust GPU frontend attaches to `parryd`, the exact same visual system translates directly to native Metal/Vulkan surfaces:
-
-- **Zero-Chrome Terminal Canvas:** Edge-to-edge 120fps monospace grid rendered by `GPUI` over `libghostty-vt` state, with a single 24px status strip showing `[RW]`/`[RO]`, active GPU model, and sandbox status.
-- **Inline Command Cards:** AI proposals, flag tables, and two-phase target checkboxes render as crisp, keyboard-navigable inline cards anchored right below the prompt—using the exact same semantic color tokens (`risk.readonly`, `risk.mutating`, `risk.destructive`) as the CLI.

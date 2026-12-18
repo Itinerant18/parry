@@ -130,11 +130,15 @@ and [guard limits](docs/guard.md).
 [User settings and project policy](docs/GETTING_STARTED.md#configuration)
 cover `~/.config/parry/config.yaml`, `.parry.yaml`, credentials and CLI overrides.
 
-## Automation, hooks and GUI
+## Automation and external clients
 
 - [Machine mode and exit codes](docs/GETTING_STARTED.md#machine-mode) for scripts.
-- [Claude Code hooks and MCP](docs/agents.md) for local command decisions.
-- [Optional daemon](docs/parryd.md) and [Rust GUI](gui/README.md) for desktop clients.
+- [`parry check` and `parry mcp`](docs/agents.md) for agent hooks and MCP clients.
+- [`parryd`](docs/parryd.md) for trusted external clients that need a persistent
+  session over a local JSON-RPC socket on Linux or macOS.
+
+Both binaries are written in Go. The CLI, hooks and MCP server run independently
+of the optional daemon.
 
 ## Troubleshooting
 

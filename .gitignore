@@ -28,3 +28,6 @@ Thumbs.db
 
 # Wave Terminal guardsh research artifacts
 /research/
+
+# Keep the deferred desktop workspace local.
+/gui/

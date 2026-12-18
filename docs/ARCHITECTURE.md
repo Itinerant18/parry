@@ -2,16 +2,23 @@
 
 **Version:** 1.0  
 **Date:** December 15, 2026  
-**Stack:** Go 1.23+ (`mvdan.cc/sh/v3` + Bubble Tea + `creack/pty` + `llama.cpp` / Ollama)  
-**Design Goal:** Single static binary (`~12 MB`), `<15 ms` cold startup, `<1 ms` local shell routing, deterministic AST + OS kernel safety, and pluggable GPU-accelerated AI connectors.
+**Stack:** Go 1.25+ with `mvdan.cc/sh/v3`, Bubble Tea and `creack/pty`.
+
+**Design goals** include a standalone CLI, startup under 15 ms, local routing under 1 ms, deterministic safety checks and pluggable model providers.
 
 ## 1. High-Level System Architecture
 
-`parry` is structured as a **headless core engine** cleanly decoupled from its presentation frontend. In `v0.1`–`v0.2`, the frontend is an ultra-lightweight CLI/TUI running inside any terminal emulator (Ghostty, Alacritty, Kitty, iTerm2, VS Code). In `v0.3`, the exact same core exposes a local Unix Domain Socket (`~/.parry/parryd.sock`) so an optional native GPU-rendered Rust frontend (`GPUI` + `libghostty-vt`) can attach without duplicating safety, routing, or LLM logic.
+Parry has two Go entry points. The `parry` binary runs the interactive shell,
+the `parry check` policy hook and the `parry mcp` stdio server. On Linux and
+macOS, the optional [`parryd` daemon](parryd.md) exposes the shared Go core to
+trusted external clients over a local JSON-RPC 2.0 socket.
+The optional Rust GUI is deferred indefinitely.
+
+The interactive CLI follows this flow.
 
 ```mermaid
 flowchart LR
-    UI["Frontend (REPL / Bubble Tea / v0.3 GPUI)"] --> Router["Intent Router (<1ms local)"]
+    UI["parry CLI (Bubble Tea)"] --> Router["Intent Router (<1ms local)"]
     Router -- "Builtin (:ro, :undo)" --> State["Session State (cwd, mode, history)"]
     Router -- "Raw Shell" --> Safety["AST Safety Gate (mvdan/sh)"]
     Router -- "Plain English" --> Planner["LLM Planner Connector (GPU Local / Cloud)"]
@@ -36,8 +43,8 @@ flowchart LR
 ```text
 parry/
 ├── cmd/
-│   ├── parry/main.go               # CLI entrypoint, flag parsing, REPL/TUI bootstrap
-│   └── parryd/main.go              # (v0.3) Headless JSON-RPC daemon over Unix socket
+│   ├── parry/                      # Interactive CLI, check hook and MCP server
+│   └── parryd/                     # Headless JSON-RPC daemon over a Unix socket
 ├── internal/
 │   ├── core/                       # Orchestrator coordinating Router -> LLM -> Safety -> Exec
 │   ├── router/                     # Sub-millisecond local intent classifier
@@ -125,7 +132,8 @@ Using `syntax.Quote(target, syntax.LangBash)` guarantees that even a maliciously
 
 ## 4. All Connectors & Integration Architecture
 
-`parry` isolates every external dependency behind small, swappable Go interfaces so adding a new model provider, OS sandbox, or GUI frontend never touches core logic.
+Go interfaces separate model providers, OS sandboxes and command execution
+from the safety policy.
 
 ### 4.1 LLM & Local GPU Inference Connectors (`internal/llm`)
 
@@ -199,7 +207,7 @@ The optional Go daemon runs independently of the CLI. See [the JSON-RPC contract
 - **RPC Methods:** `session.route`, `planner.plan`, `safety.analyze`, `exec.run` (server-streamed stdout/stderr notifications), `diagnose.error`, `session.set_mode`.
 - **Session isolation.** Each connection serializes requests against its own cwd, mode and pending review. A separate reader observes disconnects and cancels active work. The shared runner handles process groups, timeouts and bounded capture.
 - **Approval boundary.** The CLI and daemon share `internal/core.Gate` and provider resolution. The daemon sends exact command reviews and requires one explicit confirmation per launch. Only server-validated discovery IDs can enter target assembly.
-- **Frontend scope.** A future Rust client would own rendering and user input. Stage 6A includes only the Go daemon.
+- **Client responsibilities.** A trusted client displays the exact command, directory, sandbox status and verdict, collects explicit consent and sends the approval on the same connection. The daemon enforces policy and runs the command.
 
 ### 4.6 Agent guardrails (Stage 6B)
 
@@ -234,4 +242,4 @@ policy, working directory override or write approval.
 
 1. **`v0.1` (Shipped Core):** Minimal dependency Go CLI (`mvdan.cc/sh/v3` only), full AST safety gate + 60+ red-team tests, local GPU Ollama / OpenAI client, hybrid subprocess + TTY handoff executor, macOS `sandbox-exec` / Linux `bwrap` read-only mode, secret redaction, and JSONL audit log.
 2. **`v0.2` (Interactive TUI & Multi-Connector Polish):** Add Charm Bubble Tea + Lip Gloss interactive UI, two-phase checkbox target picker (`syntax.Quote`), kernel-sandbox-gated `--auto-read`, `creack/pty` persistent sessions, native Ollama `format` schema + `llama-server` GBNF + Gemini/Anthropic connectors, and `.parry.yaml` policies.
-3. **`v0.3` (Decoupled GPU Terminal Frontend):** Expose `parryd` over `~/.parry/parryd.sock` and attach an optional Rust `GPUI` + `libghostty-vt` native GPU-rendered terminal window.
+3. **`v0.3` (Daemon and agent integrations)** added [`parryd`](parryd.md) for persistent local sessions and [`parry check` and `parry mcp`](agents.md) for agent integrations.

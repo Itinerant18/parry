@@ -3,7 +3,13 @@
 **Version:** 1.0  
 **Date:** December 15, 2026  
 **Companion Specs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md`  
-**Target Stack:** Go 1.23+ (`mvdan.cc/sh/v3` + Bubble Tea + `creack/pty` + `llama.cpp` / Ollama)
+**Target Stack:** Go 1.25+ (`mvdan.cc/sh/v3` + Bubble Tea + `creack/pty` + `llama.cpp` / Ollama)
+
+## Project scope · December 18, 2026
+
+Keep Parry's implementation 100% pure Go. The `parry` binary provides the
+interactive CLI, `parry check` and `parry mcp`. The optional [`parryd` daemon](parryd.md)
+provides headless JSON-RPC sessions for trusted external clients on Linux and macOS.
 
 ## Native Windows CLI · December 17, 2026
 
@@ -16,7 +22,7 @@
 
 ## 1. Execution Rules & Definition of Done
 
-Every stage below is ordered **safety-first, LLM-second, TUI-third, GUI-last** so each layer is independently verifiable before adding complexity.
+Verify safety policy first, then model integration and terminal behavior. Each layer has independent tests.
 
 - **Definition of Done (Every Task):** Code compiles with `CGO_ENABLED=0`, passes `go test -race ./...`, introduces zero unapproved dependencies, and preserves `<15 ms` cold startup and `<20 MB` idle RSS.
 - **Non-Negotiable Invariant:** No LLM output (initial plan, Phase 1 discovery, Phase 2 target injection, or Auto-Diagnosis fix) may ever reach process execution without clearing `internal/safety.Analyze`.
@@ -200,7 +206,7 @@ Stage 4C verified on WSL2 Ubuntu: 494 race-enabled tests and subtests passing, z
   - [Release run 49541884543](https://github.com/Itinerant18/parry/actions/runs/49541884543) published [v0.2.0](https://github.com/Itinerant18/parry/releases/tag/v0.2.0). All four downloaded archives matched `checksums.txt`. Each binary reported the expected OS and architecture (darwin/linux × amd64/arm64), `CGO_ENABLED=0` and revision `37b2ffb` in its Go build metadata. The linux/amd64 binary printed `parry 0.2.0` on WSL2 Ubuntu. `go install github.com/Itinerant18/parry/cmd/parry@v0.2.0` works.
   - Deferred: the Homebrew install. The cask block stays commented out until `Itinerant18/homebrew-tap` and `HOMEBREW_TAP_TOKEN` exist; `go install` and the release tarballs are the v0.2.0 install paths.
 
-## 8. Stage 6 — Headless daemon, agent guardrails and optional GUI
+## 8. Stage 6 — Headless daemon and agent guardrails
 
 ### 8.1 Stage 6A — Headless Go daemon
 
@@ -219,24 +225,11 @@ WSL2 Ubuntu passed all mandatory gates with 754 race-test passes and zero skips.
 
 - [x] **Release [v0.3.0](https://github.com/Itinerant18/parry/releases/tag/v0.3.0)** from the annotated tag at `200251f`. [CI](https://github.com/Itinerant18/parry/actions/runs/49600650506) and the [release workflow](https://github.com/Itinerant18/parry/actions/runs/49606925284) passed. All four downloaded archives (Linux and macOS on amd64 and arm64) contained executable `parry` and `parryd` binaries and matched the published [SHA-256 checksums](https://github.com/Itinerant18/parry/releases/download/v0.3.0/checksums.txt).
 
-### 8.3 Stage 6C-1 — Rust bootstrap, RPC client and minimal GPUI shell
+### 8.3 Stage 6C — Desktop client
 
-- [x] Probe WSL2 Ubuntu, WSLg and the Rust, graphics and VT toolchains. See [the bootstrap notes](../gui/README.md) for versions, missing packages and commands.
-- [x] Create the independent `gui/` Cargo workspace. Keep routing, policy, review issuance, execution, redaction and model access in `parryd`.
-- [x] Implement all six [daemon methods](parryd.md) in `parry-rpc`, including target selection, streamed stdout and stderr, request correlation and disconnect cancellation.
-- [x] Pass eight unit tests and one integration test against a freshly built Go daemon with a temporary home. Verify Clippy with warnings denied, the uncached Go race suite, Go lint and both stripped static binaries.
-- [x] Shipped `parry-rpc` at `742ff0d`. The GPUI shell moved to Stage 6C-2 after the Linux dev headers were installed.
-
-### 8.4 Stage 6C-2 — GPUI window, VT grid and interactive safety cards
-
-- [x] Build the GPUI 0.3.0 native backend (Wayland and X11) on WSL2 Ubuntu after installing the dev headers.
-- [x] Connect `parry-gui` to `parryd` through `parry-rpc` on `~/.parry/parryd.sock`. `--socket PATH` selects another socket. `--spawn-daemon` starts `parryd` (sibling binary, then PATH) when the default socket does not answer.
-- [x] Status strip: clickable mode badge (`[RO]`/`[RW]`/`[PLAN]`, Ctrl+M) through `session.set_mode`, daemon connection state, sandbox and cwd.
-- [x] Terminal viewport using `alacritty_terminal` 0.26.0 behind the `VtEngine` trait ([ADR-020](Memory.md)). Streamed stdout and stderr from `exec.run` are bottom-anchored with wheel scrollback.
-- [x] Left-bar safety card in the DESIGN.md style shows the tier badge, command, summary, flag tokens, policy, mode, sandbox, cwd and reasons. Approve and Deny are available, with typed `CONFIRM` for DESTRUCTIVE and UNKNOWN. Approve is disabled for hard blocks and when no approval was issued.
-- [x] The input bar routes through `session.route`: shell commands to `safety.analyze`, English to `planner.plan`, and `:ro`/`:rw`/`:plan` to `set_mode`. Ctrl+C or Cancel disconnects running work, and the next command opens a new read-only session.
-- [x] Headless tests: 23 state and VT tests and 4 worker tests against a scripted socket, plus the existing 9 `parry-rpc` tests. Clippy runs with warnings denied, and fmt and the release build pass.
-- [ ] Not yet built: two-phase target picker, `diagnose.error` card, `??` explain, clipboard paste, a Rust CI job, and 120 fps measurement on real GPU hardware. WSLg used Mesa software rendering.
+The optional Rust GUI is deferred indefinitely. Its prototype remains in Git
+history at `v0.6.2`. Future client integrations can use the existing
+[daemon protocol](parryd.md). See [ADR-022](Memory.md#go-only-scope) for the decision.
 
 ### Stage 7 - Guarded CLI and shared approval checks
 

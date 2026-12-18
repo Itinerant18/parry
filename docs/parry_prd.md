@@ -52,7 +52,7 @@ Developers frequently waste time looking up arcane flags (`awk`, `find`, `docker
 
 | Product | Architecture | Footprint & Lock-In | Safety Model | Local GPU AI |
 | ----- | ----- | ----- | ----- | ----- |
-| **Warp** | Full GPU terminal emulator (Rust) | High lock-in; cloud-first AI | Prompt-based / UI confirmation | Limited / cloud-default |
+| **Warp** | Full GPU terminal emulator | High lock-in; cloud-first AI | Prompt-based / UI confirmation | Limited / cloud-default |
 | **ShellGPT** | Python CLI + shell hook | Python runtime; \~200ms startup | Prompt warnings; no AST gate | Via Ollama (secondary) |
 | **Lacy Shell** | Zsh/Bash plugin | Modifies `.zshrc` / shell init | Basic routing; no OS sandbox | Configurable backend |
 | **Claude Code / Codex** | Full coding agent CLI | Heavy agentic loop; multi-file focus | Permission rules + OS sandbox | Cloud-primary |
@@ -265,7 +265,7 @@ Developers frequently waste time looking up arcane flags (`awk`, `find`, `docker
 | ----- | ----- | ----- | ----- |
 | **Phase 1 (`v0.1`)** | **Core MVP & Safety Engine** | Go CLI REPL, `mvdan/sh` AST engine, 60+ red-team tests, local router, Ollama/OpenAI structured client, hybrid executor, OS read-only sandbox, secret redactor, JSONL audit log | `go test ./...` passes 100%; end-to-end Docker 2-phase demo + `:ro` enforcement working |
 | **Phase 2 (`v0.2`)** | **TUI Polish & Persistent PTY** | Upgrade REPL with Bubble Tea + Lip Gloss interactive tables/spinners, `creack/pty` session management, persistent command history search (`Ctrl+R`), custom `.parry.yaml` per-repo allow/deny policies, Homebrew formula | `<15 ms` startup preserved; `brew install` single-binary release; 25-prompt local GPU eval report |
-| **Phase 3 (`v0.3`)** | **Optional GPU GUI Frontend** | Expose `parry` core as a headless daemon/IPC service; build optional native GPU-rendered terminal window in Rust (`GPUI` + `libghostty-vt`) reusing the exact same safety & AI engine | 120fps GPU terminal rendering with zero duplicated safety logic |
+| **Phase 3 (`v0.3`)** | **Daemon and agent integrations** | Offer [`parryd`](parryd.md) for trusted local JSON-RPC clients and [`parry check` and `parry mcp`](agents.md) for agents | Isolate daemon sessions, enforce shared safety policy and support agent checks without a running daemon |
 
 ## 11. Risks, Mitigations & Open Questions
 

@@ -1,10 +1,21 @@
 # Project Memory & Decision Log: `parry`
 
-**Last Updated:** December 17, 2026
+**Last Updated:** December 18, 2026
 **Product:** `parry` — Ultra-Lightweight Smart AI Shell Wrapper  
-**Active phase** — [v0.6.0](https://github.com/Itinerant18/parry/releases/tag/v0.6.0) shipped native Windows CLI archives for amd64 and arm64 alongside Linux and macOS. The Rust GUI remains paused at Stage 6C-2. The Homebrew tap and earlier Stage 1 timing check remain open.
+**Active phase** — [v0.6.2](https://github.com/Itinerant18/parry/releases/tag/v0.6.2) shipped the native CLI on Windows, Linux and macOS. The Unix archives also include the headless daemon. The Homebrew tap and earlier Stage 1 timing check remain open.
 
 **Canonical Docs:** `parry_prd.md` · `ARCHITECTURE.md` · `APP_FLOW.md` · `TECH_STACK.md` · `plan.md` · `Rule.md`
+
+## Go-only scope
+
+**ADR-022 · December 18, 2026.** Keep Parry's implementation 100% pure Go
+and defer the optional Rust GUI indefinitely. This keeps the build and release
+process on one language toolchain. The prototype is preserved in Git history
+at `v0.6.2`. This decision supersedes the desktop work in ADR-003 and ADR-020.
+
+The `parry` binary provides the interactive CLI,
+[`parry check` and `parry mcp`](agents.md). The optional [`parryd` daemon](parryd.md) continues
+to support trusted external clients over JSON-RPC on Linux and macOS.
 
 ## December 17, 2026 · Native Windows CLI released
 
@@ -25,7 +36,7 @@
 | :--- | :--- | :--- |
 | **ADR-001** | **Go (`CGO_ENABLED=0`)** for `v0.1`–`v0.2` core; `go.mod` requires **1.25.0** since Stage 4A (keeps `govulncheck` clean via `golang.org/x/sys` v0.44.0) | Single ~12 MB static binary, `<15 ms` cold startup, `<20 MB` idle RSS, zero runtime dependencies. |
 | **ADR-002** | **`mvdan.cc/sh/v3`** for AST safety & shell quoting | Pure Go, BSD-3-Clause, full Bash/POSIX/Zsh syntax tree (`syntax.Walk`) + safe `syntax.Quote`; avoids GPL-3.0 `bashlex` and CGo `tree-sitter`. |
-| **ADR-003** | **Standalone CLI wrapper first; optional Rust GUI in `v0.3`** | Works inside Ghostty/Alacritty/Kitty/iTerm2/VS Code immediately; `v0.3` exposes `parryd` over `~/.parry/parryd.sock` for an optional Rust `GPUI` + `libghostty-vt` 1.0 frontend. |
+| **ADR-003** | **Standalone CLI** | Parry runs inside the user's terminal. [ADR-022](#go-only-scope) supersedes the separate desktop plan. |
 | **ADR-004** | **GPU-accelerated local AI by default** | Ollama `v0.5+` (Apple Metal / NVIDIA CUDA) with `qwen2.5-coder:7b` (`Q5_K_M` min) or `llama-server` GBNF; zero API cost, offline privacy, cloud fallback via `llm.Connector`. |
 | **ADR-005** | **Dual-layer `--read-only` (`:ro`) enforcement** | Deterministic AST hard-block **plus** OS kernel sandbox (`sandbox-exec` on macOS, `bwrap` on Linux/WSL2). |
 | **ADR-006** | **Kernel-sandbox-gated `--auto-read` (`v0.2`)** | `[Y/n]` remains default; opt-in `--auto-read` auto-runs `READ_ONLY` AI commands **only** when the startup real-spawn kernel sandbox probe succeeds. |
@@ -42,9 +53,9 @@
 | **Note** | **Protected paths and raw typed commands** | As in v0.1 Flow 2, raw commands typed in `[RW]` run without a prompt unless `hard_block`, so a protected path only escalates AI-proposed commands (to CONFIRM) and blocks writes in `:ro`. Verified live in a repository with a `.parry.yaml`. |
 | **ADR-017** | **Parse errors keep what precedes them (Stage 5)** | On a syntax error the analyzer still escalates to UNKNOWN (`parse_error`). It also walks every statement `Parser.Stmts` parsed before the error, because a shell runs those first. Trailing junk cannot lift a hard block or lower a preceding `rm -rf`. Found by `FuzzAnalyze`. |
 | **ADR-018** | **Per-connection daemon sessions (Stage 6A)** | The local socket checks the peer UID. Each connection starts in read-only mode with an independent cwd, bounded history, approval, discovery and diagnosis state. RPC requires explicit confirmation even for reads. A trusted same-user client collects consent. |
-| **ADR-020** | **GUI VT engine: `alacritty_terminal` 0.26.0 behind `VtEngine` (Stage 6C-2)** | `libghostty-vt` needs Zig 0.17.x, which would be a third toolchain next to Go and Rust. `alacritty_terminal` (Apache-2.0, pure Rust, default features off) builds with Cargo alone. All grid access goes through the `parry-gui` `VtEngine` trait (`feed`, `resize`, `scroll`, `rows`), so moving to Ghostty later touches one file. Terminal replies (DA, OSC 52, title) go to `VoidListener` and are never written back. |
+| **ADR-020** | **Superseded by [ADR-022](#go-only-scope)** | The prototype's rendering engine is outside the supported product. |
 | **ADR-021** | **Shell-first routing (Go terminal polish)** | English requests that never reach the shell are cheap. A shell command sent to the model hangs for minutes or gets rewritten. Without `?`, these route to shell: one word (typos, aliases, `cd..`), a leading `VAR=val`, a bash keyword or compound starter, or `\|`, `&&`, `;`, `$(`, backticks, `$VAR` or `-flag` after any first word. A bare `>`/`<` counts only when the command resolves, because raw shell runs unprompted in `[RW]` and `save the summary > notes.txt` would truncate the file before failing with 127. Natural `find …` sentences still go to AI. |
-| **ADR-019** | **Shared launch gate** | Both frontends use `internal/core.Gate` to consume an exact, single-use 60-second approval, re-check AST policy and require a successful pre-launch audit for non-read-only commands. The daemon refuses read-only runs when the kernel sandbox is unavailable. |
+| **ADR-019** | **Shared launch gate** | The CLI and daemon use `internal/core.Gate` to consume an exact, single-use 60-second approval, re-check AST policy and require a successful pre-launch audit for non-read-only commands. The daemon refuses read-only runs when the kernel sandbox is unavailable. |
 
 ## 2. Current Implementation Inventory
 
@@ -70,8 +81,6 @@
 | `.github/workflows/{ci,release}.yml`, `.goreleaser.yaml`, `SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/demo.tape` | **Verified (v0.3.0)** | GitHub Actions published both binaries in each archive. Local checks passed for GoReleaser config and snapshot builds, actionlint v1.7.12 and `vhs validate`. The README links the tape because `docs/demo.gif` has not been rendered. |
 | `cmd/parryd/`, `internal/core/` | **Verified on Linux (Stage 6A)** | [Six JSON-RPC methods](parryd.md), same-user Unix socket, redacted stream notifications, shared approval checks and provider resolution. Build with `make daemon`. |
 | `cmd/parry/check.go`, `agents.go`, `mcp.go` | **Verified on Linux (Stage 6B)** | [Agent hooks and MCP](agents.md) share policy, audit and sandboxed capture without starting providers. |
-| [`gui/crates/parry-rpc`](../gui/README.md) | **Verified on Linux (Stage 6C-1)** | Standalone Cargo workspace, typed Unix socket client, six methods and disconnect cancellation. |
-| [`gui/crates/parry-gui`](../gui/README.md) | **Verified on WSLg (Stage 6C-2)** | GPUI 0.3.0 window (Wayland and X11), status strip, `alacritty_terminal` viewport, safety cards and input bar over `parry-rpc`. 23 unit and 4 worker tests run headless. WSLg smoke: window opened, keyboard approvals reached parryd. Pixel capture was not possible. |
 
 ## 3. Verified Technical Gotchas & Pitfalls
 
@@ -153,24 +162,7 @@
     - [CI](https://github.com/Itinerant18/parry/actions/runs/49600650506) passed at `200251f`. The annotated tag points to that commit. [Release run 49606925284](https://github.com/Itinerant18/parry/actions/runs/49606925284) published four archives and a separate `checksums.txt`.
     - All four downloads matched the published SHA-256 values. Each contained executable `parry` and `parryd` files. Go metadata for all eight binaries confirmed the expected OS and architecture, `CGO_ENABLED=0`, `-trimpath` and revision `200251f`. The downloaded linux/amd64 CLI printed `parry 0.3.0` on WSL2 Ubuntu.
 
-20. Stage 6C-1 bootstrap checkpoint on WSL2 Ubuntu 24.04.
-    - Installed user-local stable Rust and Cargo 1.100.1, Clippy and rustfmt without changing shell profiles. Source `$HOME/.cargo/env`. System packages were left unchanged.
-    - WSLg exposes `:0`, `wayland-0` and `/dev/dxg`. Both OpenGL and Vulkan reported CPU rendering through Mesa llvmpipe. The GPUI 0.3.0 core and default platform probe built, but enabling `gpui_platform` features `wayland` and `x11` failed in Fontconfig and FreeType. Check the [native prerequisites](../gui/README.md) before resuming.
-    - `ghostty-vt-sys` 0.9.0 for libghostty-vt 1.0.1 resolved but could not find Zig 0.17.x. `alacritty_terminal` 0.26.0 compiled in isolation. Superseded by ADR-020 in Stage 6C-2.
-    - Rust verification passed eight unit tests, one real-daemon integration test, formatting and Clippy with warnings denied. The test used Bubblewrap and a temporary HOME and verified separate sessions, stale approval refusal, both output streams and process termination on drop. Planner and diagnosis response shapes were tested with local fixtures.
-    - The uncached Go race suite and lint passed. Static linux/amd64 builds measured 8,425,634 bytes for `parry` and 7,495,842 bytes for `parryd`. No Go changes or protocol fixes were needed.
-
-21. Stage 6C-2 `parry-gui` checkpoint on WSL2 Ubuntu 24.04.
-    - With the dev headers installed, `gpui_platform` 0.3.0 with `wayland` and `x11` builds. `open_window` returns a `Task`. Await it and exit on error, because no logger is installed and `detach_and_log_err` stays silent.
-    - All logic lives in headless modules. `state` covers routing, mode toggle, card gating and keyboard grammar. `vt` wraps `alacritty_terminal`. `worker` owns the blocking client on a thread. A test against a scripted socket covers stream, server error, cancel with a fresh session, and stale reviews. `cargo test` passes with `DISPLAY` and `WAYLAND_DISPLAY` unset.
-    - Card gating: no `approval_id` or `hard_block` disables Approve. DESTRUCTIVE, UNKNOWN_ESCALATED or `type_confirm` needs exactly `CONFIRM`. Others send `yes`. Read-only cards default to Enter = yes and mutating cards to Enter = no. Cards ignore keys for 400 ms after display, and auto-repeat never answers them. Keys typed while parryd is busy are dropped. This is the GUI equivalent of the CLI stdin drain. Control and bidi characters in commands display as escapes.
-    - The daemon streams `\n` without a PTY. `feed_output` adds the CR, or the VT staircases.
-    - Release binary: 40.6 MB, or 29.8 MB stripped. It is outside the Go 15 MB budget. Under WSLg the renderer is Mesa software (`ZINK: failed to choose pdev`) and RSS was about 175 MB with the window open. Measure again on real GPU hardware.
-    - The WSLg window appears as an `msrdc` window titled `[WARN:COPY MODE] parry (Ubuntu)`. GDI capture (`CopyFromScreen`, `PrintWindow`) returned other windows or black, even for `glxgears`, so no screenshot exists. Windows `SendKeys` reached the app. The audit showed `pwd` approved with exit 0 and `curl … | sh` hard-blocked and not executed. GUI cancel was not confirmed from the audit.
-    - A user screenshot showed the window rendering correctly. `cd..` routes to the planner. Ollama hung on `localhost:11434`, so the request waited for the 3-minute provider timeout. The GUI now explains planner waits and offers Ctrl+C or the `!` prefix.
-    - Not built: target picker, `diagnose.error`, `??` explain, paste, Rust CI job.
-
-22. Go terminal polish (router + prompt) on WSL2 Ubuntu.
+20. Go terminal polish (router + prompt) on WSL2 Ubuntu.
     - **Router (ADR-021):** One-word lines such as `nonexistent` now route to shell (one existing router row updated as requested). New tests cover env prefixes, every listed keyword, operators without spaces, one-word typos and aliases, flags, pipes, and English that stays AI (bare redirects, negative numbers, a lone `&`, `$5`). The offline eval passed 25/25.
     - **Prompt:** `RW ~/w/s/parry (master) sh ❯`. It shows a bold colored mode label without brackets, a fish-style short cwd, and the branch from `.git/HEAD` with no subprocess (worktree `gitdir:` and detached short hash supported). After it come the live route tag and the exit code when nonzero. DESIGN.md §4 still shows `[RW] parry ❯`, so update it if this is accepted.
     - **Banner and cards:** The banner is one line with version, mode, guard, provider/model and `:help`. Sandbox-off, auto-read, repo policy and PTY each add a warning line only when they apply. Approval prompts gained a dim key-hint line. The picker already had hints.

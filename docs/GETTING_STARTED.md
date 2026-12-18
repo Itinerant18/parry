@@ -776,22 +776,24 @@ set the command to `parry` and arguments to `["mcp"]`. The server exposes `parry
 and `parry_run_readonly`. Execution requires an OS sandbox and can read local
 files. Only grant access to trusted clients. Both integrations work without a model.
 
-### Optional daemon and Rust GUI
+### Optional daemon for external clients
 
-Start `parryd` in a terminal in the directory you want sessions to use. It takes
-no arguments, reads the user configuration and listens on `~/.parry/parryd.sock`.
-Clients running as your user can submit confirmations. See the [daemon protocol](parryd.md).
+Use `parryd` when a trusted local client needs to keep a session open across
+JSON-RPC requests. The interactive CLI, `parry check` and `parry mcp` work on
+their own.
 
-The experimental [Rust GUI](../gui/README.md) requires a source checkout, a
-display and the native build prerequisites listed there. With `parryd` on PATH,
-run this from the repository root to build the GUI and start a daemon if needed.
+On Linux (including WSL2) or macOS, start the daemon in the directory where
+new sessions should begin.
 
 ```sh
-cargo run --release --manifest-path gui/Cargo.toml -p parry-gui -- --spawn-daemon
+parryd
 ```
 
-Omit `--spawn-daemon` to connect to an existing daemon. Closing the GUI leaves a
-spawned daemon running.
+The daemon runs in the foreground and listens on `~/.parry/parryd.sock`.
+Each connection starts in read-only mode. Processes running as your user
+can submit approvals, so keep the socket private. See the
+[protocol and examples](parryd.md) for the review and execution steps. Press Ctrl+C in
+the daemon terminal to stop it.
 
 ## Troubleshooting
 

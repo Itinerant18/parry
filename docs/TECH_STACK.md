@@ -9,7 +9,7 @@
 | Choice | Specification | Why It Wins for `parry` |
 | :--- | :--- | :--- |
 | **Language** | **Go 1.25.0+** (`go.mod` directive since Stage 4A; `v0.1` shipped on 1.23) | Compiles to a single static binary (`CGO_ENABLED=0`) with `<15 ms` startup, `<20 MB` idle RSS, and first-class goroutines for concurrent `stdout`/`stderr` streaming, ring buffering, and `SIGINT` cancellation. |
-| **Primary Targets** | `darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64` | Native cross-compilation without Docker or C toolchains; covers Apple Silicon, Intel Macs, Linux servers, and WSL2. |
+| **Release targets** | Linux, macOS and Windows on amd64 and arm64 | All archives include `parry`. Linux and macOS also include `parryd`. |
 | **Build Flags** | `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"` | Strips debug symbols for a ~10–14 MB zero-dependency executable. |
 
 ## 2. Go Dependency Budget (Strict Minimalism)
@@ -47,15 +47,17 @@ Providers are chosen explicitly (`--provider`, `PARRY_PROVIDER` or the user conf
 | **Linux / WSL2** | **`bubblewrap` (`bwrap`)** | `bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent --new-session` | `~5 ms` | Unprivileged mount + PID namespace isolation; prevents writes and orphan daemons |
 | **Fallback** | **AST-Only (`mvdan/sh`)** | Plain subprocess | `<2 ms` | Active when no kernel sandbox passes startup probe; automatically disables `--auto-read` |
 
-## 5. Optional `v0.3` Native GPU Terminal Frontend Stack
+## 5. Go binaries and client interfaces
 
-If `parry` expands into a standalone 120fps GPU-rendered terminal window without touching the Go core:
+Parry builds both binaries in pure Go with `CGO_ENABLED=0`.
+The optional Rust GUI is deferred indefinitely.
 
-| Layer | Technology | License | Role |
-| :--- | :--- | :--- | :--- |
-| **IPC Daemon** | Go `parryd` over `~/.parry/parryd.sock` (`0600`) | MIT | Newline-delimited JSON-RPC 2.0 exposing routing, AST safety, sandboxing, and LLM planning |
-| **VT100 State Engine** | **`alacritty_terminal` 0.26.0** (default features off) behind the `parry-gui` `VtEngine` trait | Apache-2.0 | Pure-Rust escape-sequence, grid and scrollback state. Builds with Cargo alone. `libghostty-vt` 1.0 (MIT C ABI) remains the preferred engine once its Zig 0.17.x build is not a third toolchain. See ADR-020 in `Memory.md`. |
-| **GPU UI Renderer** | **Rust + `GPUI` 0.3.0** (`gpui_platform` features `wayland`, `x11`) | Apache-2.0 / MIT | Native Metal/Vulkan 120fps glyph rendering, split panes, and inline approval overlays |
+| Command | Interface | Purpose |
+| --- | --- | --- |
+| `parry` | Terminal | Interactive shell and command review |
+| [`parry check`](agents.md#shell-hooks) | Arguments or stdin | Return a policy decision without executing the command |
+| [`parry mcp`](agents.md#mcp-clients) | MCP over stdio | Expose local policy checks, explanations and sandboxed read-only tools |
+| [`parryd`](parryd.md) | JSON-RPC 2.0 over `~/.parry/parryd.sock` (`0600`) | Run a headless daemon for trusted external clients with one session per same-user connection |
 
 ## 6. Testing, Quality, CI & Distribution Stack
 
@@ -72,7 +74,5 @@ If `parry` expands into a standalone 120fps GPU-rendered terminal window without
 | :--- | :--- |
 | **Python (as core runtime)** | ~150–250 ms cold startup, requires `uv`/`pipx` or a Python runtime on the user's machine, and `tree-sitter-bash` requires C bindings; Go gives a single static binary and `mvdan/sh`. |
 | **Electron / Node.js / Bun** | Heavy memory footprint (`100+ MB` RSS for Electron, `node-pty` native C++ rebuild fragility), violating the ultra-lightweight core constraint. |
-| **Rust (for `v0.1` core)** | 3x slower iteration on prompts, TUI flows, and JSON schemas; better reserved strictly for the optional `v0.3` GPU GUI frontend (`GPUI` + `alacritty_terminal`). |
-| **Zig toolchain for `libghostty-vt` (Stage 6C-2)** | Deferred. `ghostty-vt-sys` needs Zig 0.17.x, a third build toolchain next to Go and Rust. `alacritty_terminal` covers the grid behind a swappable trait (ADR-020). |
 | **`bashlex` (shell parser)** | GPL-3.0 license restriction and incomplete modern Bash grammar coverage. |
 | **`langchaingo` / heavy AI SDKs** | Unnecessary abstraction layers and binary bloat when direct stdlib `net/http` calls handle OpenAI/Ollama/Gemini/Anthropic JSON schemas in ~150 lines. |
