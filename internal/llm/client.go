@@ -239,12 +239,11 @@ func (t transport) send(ctx context.Context, path string, payload any, out any) 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// Any failure to reach the local server gets the recovery hint:
-		// refused, a dial error, or a reset before any response (WSL mirrored
-		// networking accepts closed loopback ports on the Windows side, then
-		// resets them instead of refusing).
+		// A loopback proxy can accept and immediately reset a closed port.
+		// net/http may see EOF before the response headers, or a socket
+		// error while writing the request. Both need the local startup hint.
 		var dialErr *net.OpError
-		localDown := connectionLost(err) || (errors.As(err, &dialErr) && dialErr.Op == "dial")
+		localDown := errors.Is(err, io.EOF) || connectionLost(err) || (errors.As(err, &dialErr) && dialErr.Op == "dial")
 		switch {
 		case localDown && t.Provider == "ollama":
 			if t.BaseURL == "http://127.0.0.1:11434" {
