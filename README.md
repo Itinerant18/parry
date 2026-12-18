@@ -1,4 +1,6 @@
 <p align="center">
+  ![Uploading clean_Gemini_Generated_Image_d7f2931244e47ea0.png…]()
+
   <img src="contrib/windows-terminal/parry.svg" width="88" alt="parry icon">
 </p>
 
