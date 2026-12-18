@@ -1,13 +1,19 @@
 # Contributing to parry
 
-Thanks for helping. `parry` is a safety tool first, so the rules below are
-strict on purpose. Read `CLAUDE.md` / `AGENTS.md` (identical to `docs/Rule.md`)
-before changing code; the full specs live in `docs/`.
+Start with [Developing Parry](docs/DEVELOPING.md) for the repository layout
+and build commands. Review the [safety rules](#safety-rules-non-negotiable)
+before changing how Parry handles commands.
 
 ## Development setup
 
-`parry` targets Linux (including WSL2) and macOS. Windows is supported only
-through WSL2.
+Parry supports Linux (including WSL2), macOS and native Windows
+(`windows/amd64` and `windows/arm64`). Follow the
+[platform setup instructions](docs/DEVELOPING.md#prerequisites) for your system.
+
+[Bug report](.github/ISSUE_TEMPLATE/bug_report.yml) ·
+[Feature request](.github/ISSUE_TEMPLATE/feature_request.yml) ·
+[Pull request template](.github/PULL_REQUEST_TEMPLATE.md) ·
+[Private security reports](SECURITY.md#reporting-a-vulnerability)
 
 ### Linux / WSL2 (Ubuntu 24.04)
 
@@ -50,8 +56,10 @@ golangci-lint run
 govulncheck ./...
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same steps plus static builds for
-`linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`.
+[CI](.github/workflows/ci.yml) also produces static CLI builds for `linux/amd64`,
+`linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64` and
+`windows/arm64`. A native Windows job runs `go test -count=1 ./...`,
+builds `parry.exe` and checks its version and JSON preview.
 
 Performance budgets are part of correctness: cold start `< 15 ms`, AST analysis
 `< 5 ms`, idle RSS `< 20 MB`, stripped binary `< 15 MB`, `CGO_ENABLED=0`.
@@ -68,9 +76,8 @@ Performance budgets are part of correctness: cold start `< 15 ms`, AST analysis
   re-analyze the assembled command. Never `fmt.Sprintf` targets into shell.
 - **Scrub before it leaves the process:** prompts, terminal output and audit
   records go through `internal/redact`.
-- **No new dependencies** beyond the approved list in `docs/TECH_STACK.md`
-  (`mvdan.cc/sh/v3`, Charm Bubble Tea / Lip Gloss / Bubbles, `creack/pty`,
-  `gopkg.in/yaml.v3`). No CGo, no SDKs, no runtimes.
+- **No new dependencies** beyond `mvdan.cc/sh/v3`, Charm Bubble Tea, Lip Gloss,
+  Bubbles, `creack/pty` and `gopkg.in/yaml.v3`. No CGo, no SDKs, no runtimes.
 - **Repository config may only tighten.** Nothing in `.parry.yaml` may choose
   the model, endpoint or key, enable automation or weaken a tier.
 
@@ -88,8 +95,6 @@ Performance budgets are part of correctness: cold start `< 15 ms`, AST analysis
 ## Pull requests
 
 - Keep changes scoped to one stage or fix; no drive-by refactors.
-- Update `docs/plan.md` and `docs/Memory.md` when you complete a plan item or
-  learn something non-obvious.
 - Describe security trade-offs in code comments and in the PR.
 - Never commit secrets, personal paths or real API keys, including in tests
   and fixtures.

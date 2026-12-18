@@ -12,20 +12,26 @@
   <a href="https://github.com/Itinerant18/parry/actions/workflows/ci.yml"><img src="https://github.com/Itinerant18/parry/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://github.com/Itinerant18/parry/releases/latest"><img src="https://img.shields.io/github/v/release/Itinerant18/parry?style=flat-square&color=38BDF8" alt="Latest release"></a>
   <a href="CONTRIBUTING.md#development-setup"><img src="https://img.shields.io/badge/Go-1.26%2B%20%7C%20CGO__ENABLED%3D0-00ADD8?style=flat-square" alt="Go 1.26+ · CGO_ENABLED=0"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-AEB6FF?style=flat-square" alt="macOS · Linux · Windows"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-AEB6FF?style=flat-square" alt="macOS · Linux · Windows"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-34D399?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#why-parry">Features</a> ·
-  <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#ai-providers">AI Providers</a> ·
-  <a href="#agent-hooks--mcp">Agent Hooks &amp; MCP</a> ·
-  <a href="#docs">Docs</a>
+  <a href="#about">About</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="docs/DEVELOPING.md">Developing</a>
 </p>
 
-## Install
+## About
+
+Parry is a lightweight native terminal written in 100% pure Go. It combines
+[sub-millisecond routing](#benchmarks) with deterministic AST safety checks and
+OS kernel sandboxing where available. Choose from 9 AI providers or use offline
+No-AI mode — Parry never acts as a coding agent.
+
+## Download
 
 **macOS & Linux**
 
@@ -39,13 +45,22 @@ curl -fsSL https://raw.githubusercontent.com/Itinerant18/parry/master/install.sh
 Invoke-RestMethod https://raw.githubusercontent.com/Itinerant18/parry/master/install.ps1 | Invoke-Expression
 ```
 
-In `parry`, type `:setup` for 9 cloud and local providers or choose **0** for No-AI mode. Cloud and No-AI modes use **0 GB of local model storage**.
+Run the command for your platform in a regular shell. Both [install.sh](install.sh)
+and [install.ps1](install.ps1) verify the archive against `checksums.txt` with
+SHA-256 and install for your user. No admin rights, Node, Go or Python required.
 
-Run the installer in your regular shell. Both [install.sh](install.sh) and
-[install.ps1](install.ps1) verify the release archive against `checksums.txt`
-using SHA-256 and install for your user on amd64 or arm64. No admin rights,
-Node, Go or Python required. [Pin a version](docs/GETTING_STARTED.md#install)
-or [download a release](https://github.com/Itinerant18/parry/releases/latest).
+Start `parry` and type `:setup` to choose a provider. Cloud and No-AI modes
+use **0 GB of local model storage**.
+
+[Latest release](https://github.com/Itinerant18/parry/releases/latest) ·
+[v0.7.1 checksums](https://github.com/Itinerant18/parry/releases/download/v0.7.1/checksums.txt) ·
+[Pin a version](docs/GETTING_STARTED.md#install) · [Install with Go](docs/GETTING_STARTED.md#install-with-go)
+
+| Platform | v0.7.1 downloads | Static binaries | Read-only protection |
+| --- | --- | --- | --- |
+| [macOS](docs/GETTING_STARTED.md#macos) | [amd64](https://github.com/Itinerant18/parry/releases/download/v0.7.1/parry_0.7.1_darwin_amd64.tar.gz) · [arm64](https://github.com/Itinerant18/parry/releases/download/v0.7.1/parry_0.7.1_darwin_arm64.tar.gz) | `parry`, `parryd` | `sandbox-exec` |
+| [Linux / WSL2](docs/GETTING_STARTED.md#linux) | [amd64](https://github.com/Itinerant18/parry/releases/download/v0.7.1/parry_0.7.1_linux_amd64.tar.gz) · [arm64](https://github.com/Itinerant18/parry/releases/download/v0.7.1/parry_0.7.1_linux_arm64.tar.gz) | `parry`, `parryd` | `bubblewrap` |
+| [Native Windows](docs/GETTING_STARTED.md#native-windows) | [amd64](https://github.com/Itinerant18/parry/releases/download/v0.7.1/parry_0.7.1_windows_amd64.zip) · [arm64](https://github.com/Itinerant18/parry/releases/download/v0.7.1/parry_0.7.1_windows_arm64.zip) | `parry.exe` | Static AST checks only |
 
 ## Terminal Showcase
 
@@ -143,11 +158,20 @@ read-only tools. See the [hook and MCP configurations](docs/agents.md).
 For persistent sessions on Linux and macOS, [`parryd`](docs/parryd.md)
 serves trusted clients over a local JSON-RPC socket.
 
-## Docs
+## Documentation
 
-- **[Getting started](docs/GETTING_STARTED.md)** · [macOS](docs/GETTING_STARTED.md#macos) · [Linux](docs/GETTING_STARTED.md#linux) · [Windows](docs/GETTING_STARTED.md#native-windows) · [Install with Go](docs/GETTING_STARTED.md#install-with-go)
-- **[First two minutes](docs/GETTING_STARTED.md#first-two-minutes)** · [Safety and impact](docs/GETTING_STARTED.md#safety-and-impact) · [Configuration](docs/GETTING_STARTED.md#configuration) · [Machine mode](docs/GETTING_STARTED.md#machine-mode) · [Troubleshooting](docs/GETTING_STARTED.md#troubleshooting)
-- **[Contributing](CONTRIBUTING.md)** · [Security policy](SECURITY.md) · [MIT license](LICENSE)
+| Guide | What you’ll find |
+| --- | --- |
+| [Getting started](docs/GETTING_STARTED.md) | Install Parry, [try the prompt](docs/GETTING_STARTED.md#first-two-minutes), [configure it](docs/GETTING_STARTED.md#configuration) and [troubleshoot](docs/GETTING_STARTED.md#troubleshooting). |
+| [Guarded mode](docs/guard.md) | Understand [impact previews](docs/GETTING_STARTED.md#safety-and-impact), approvals and sandbox limits. |
+| [Agent hooks and MCP](docs/agents.md) | Check a command with `parry check` or connect a client to `parry mcp` over stdio. |
+| [Automation](docs/GETTING_STARTED.md#machine-mode) | Use JSON output and exit codes in scripts. |
+| [Daemon](docs/parryd.md) | Use `parryd` for persistent JSON-RPC sessions on Linux and macOS. |
+| [Guard evaluation](docs/eval.md) | Review the policy test cases, measured results and reproduction steps. |
+| [Developing](docs/DEVELOPING.md) | Build from source, find the right package and run the verification suite. |
+| [Contributing](CONTRIBUTING.md) | Report bugs, propose features and prepare a pull request. |
+| [Security](SECURITY.md) | Review the threat model and report a vulnerability privately. |
+| [MIT license](LICENSE) | Review the terms for using and distributing Parry. |
 
 ### Windows Terminal desktop setup
 

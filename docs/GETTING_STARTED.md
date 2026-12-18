@@ -24,7 +24,7 @@ Start with `--guard` if you want the same review for writes you type yourself.
 or `:setup` inside Parry. [Pick a provider](#ai-provider-setup) or choose **0**
 to stay offline. Shell commands work immediately, even if you skip setup.
 
-The manual download examples use [v0.6.0](https://github.com/Itinerant18/parry/releases/tag/v0.6.0).
+The manual download examples use [v0.7.1](https://github.com/Itinerant18/parry/releases/tag/v0.7.1).
 See the [v0.4.0 measured results](../README.md#v040-measurements).
 
 [Install](#install) · [Providers](#ai-provider-setup) · [First two minutes](#first-two-minutes) ·
@@ -48,8 +48,8 @@ matching entry is missing, duplicated or incorrect.
   to add the profile or `'0'` to skip it.
 
 To pin a release, set `PARRY_VERSION` in the shell that runs the installer.
-For example, replace the final `| sh` with `| PARRY_VERSION=v0.6.1 sh` on macOS
-or Linux. On Windows, run `$env:PARRY_VERSION = 'v0.6.1'` before the install
+For example, replace the final `| sh` with `| PARRY_VERSION=v0.7.1 sh` on macOS
+or Linux. On Windows, run `$env:PARRY_VERSION = 'v0.7.1'` before the install
 command. To upgrade, close Parry, stop any running `parryd` and rerun the
 one-liner in a fresh shell without the pin.
 
@@ -79,8 +79,8 @@ Linux x86-64 uses `linux_amd64` and 64-bit Arm uses `linux_arm64`.
 
 ### Install the release archive
 
-This block selects the v0.6.0 archive for the current machine, downloads the
-[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.6.0/checksums.txt)
+This block selects the v0.7.1 archive for the current machine, downloads the
+[checksum list](https://github.com/Itinerant18/parry/releases/download/v0.7.1/checksums.txt)
 and checks just that archive before installing both binaries. macOS can use
 `shasum -a 256` when `sha256sum` is unavailable. The daemon stays stopped.
 
@@ -92,10 +92,10 @@ and checks just that archive before installing both binaries. macOS can use
     Darwin-x86_64) target=darwin_amd64 ;;
     Linux-aarch64|Linux-arm64) target=linux_arm64 ;;
     Linux-x86_64) target=linux_amd64 ;;
-    *) echo "No v0.6.0 archive for this system" >&2; exit 1 ;;
+    *) echo "No v0.7.1 archive for this system" >&2; exit 1 ;;
   esac
-  base=https://github.com/Itinerant18/parry/releases/download/v0.6.0
-  archive="parry_0.6.0_$target.tar.gz"
+  base=https://github.com/Itinerant18/parry/releases/download/v0.7.1
+  archive="parry_0.7.1_$target.tar.gz"
   cd "$(mktemp -d)"
   curl -fsSLO "$base/$archive"
   curl -fsSLO "$base/checksums.txt"
@@ -113,20 +113,20 @@ and checks just that archive before installing both binaries. macOS can use
 )
 ```
 
-Expect `OK` and `parry 0.6.0`. To upgrade, stop any running `parryd`, run the
+Expect `OK` and `parry 0.7.1`. To upgrade, stop any running `parryd`, run the
 same block again, then restart `parryd` and reopen any open Parry tabs. Continue
 with [the first launch](#first-launch).
 
 ### Native Windows
 
-Download `parry_0.6.0_windows_amd64.zip` for x64 or
-`parry_0.6.0_windows_arm64.zip` for ARM64 from the
-[v0.6.0 release](https://github.com/Itinerant18/parry/releases/tag/v0.6.0).
+Download `parry_0.7.1_windows_amd64.zip` for x64 or
+`parry_0.7.1_windows_arm64.zip` for ARM64 from the
+[v0.7.1 release](https://github.com/Itinerant18/parry/releases/tag/v0.7.1).
 Download `checksums.txt` from the same release and verify the archive in
 PowerShell before extracting it:
 
 ```powershell
-$archive = 'parry_0.6.0_windows_amd64.zip' # choose arm64 for Windows on ARM
+$archive = 'parry_0.7.1_windows_amd64.zip' # choose arm64 for Windows on ARM
 $expected = (Select-String -Path .\checksums.txt -Pattern ([regex]::Escape($archive))).Line.Split()[0]
 $actual = (Get-FileHash ".\$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw 'SHA-256 checksum mismatch' }
@@ -158,7 +158,7 @@ parry init
 For a **tagged release** instead, use the following instructions.
 
 With [Go](https://go.dev/doc/install) 1.25.0 or newer, install the CLI on Linux or macOS.
-`@latest` follows new releases. Substitute `@v0.6.0` to pin this version.
+`@latest` follows new releases. Substitute `@v0.7.1` to pin this version.
 
 ```sh
 mkdir -p "$HOME/.local/bin"

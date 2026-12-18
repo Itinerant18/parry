@@ -9,7 +9,7 @@ it guarantees, what it does not, and how to report a problem.
 
 | Version | Supported |
 | :--- | :--- |
-| `v0.5.0` | Current release |
+| [`v0.7.1`](https://github.com/Itinerant18/parry/releases/tag/v0.7.1) | Current release |
 | `v0.4.0` | Yes |
 | `v0.2.x` | Yes |
 | `< v0.2` | No (please upgrade) |
@@ -22,8 +22,8 @@ as that user can send confirmations.** Run only trusted clients and never
 forward the socket into an untrusted environment. The filesystem sandbox
 leaves local sockets and networking reachable. Setting `read_only: true`
 in your user configuration prevents RPC clients from enabling write mode.
-Release archives include both binaries. The CLI runs independently.
-Start `parryd` separately if you need RPC.
+Linux and macOS archives include both binaries. Windows ships the CLI alone.
+Start `parryd` separately on a Unix host if you need RPC.
 
 ## Reporting a vulnerability
 
@@ -37,15 +37,15 @@ expected, your OS, and `parry --version`.
 We aim to acknowledge reports within 3 business days and to ship a fix or a
 documented mitigation within 30 days. A bypass of the AST gate (a command rated
 lower than it should be) is always treated as a security bug, and every fix
-lands with red-team tests (see `CONTRIBUTING.md`).
+lands with [red-team tests](CONTRIBUTING.md#red-team-test-rules).
 
 ## Guarantees
 
 1. **No model in the policy loop.** Every command that can run — your raw
    commands, planner proposals, Phase 1 discovery, Phase 2 target commands,
    `:undo` rollbacks and auto-diagnosis fixes — is classified by
-   `internal/safety`, a pure `mvdan.cc/sh` AST analyzer. The model's own risk
-   hint is ignored.
+   `internal/safety`. It uses the `mvdan.cc/sh` AST analyzer and additional
+   checks for native Windows commands. The model's own risk hint is ignored.
 2. **Fail closed.** Unparseable input, dynamic command names (`$CMD`),
    `eval`/`source`, dynamic `sh -c`, unknown binaries and execution-relevant
    environment overrides (`LD_PRELOAD`, `PATH`, `GIT_PAGER`, `BASH_ENV`, ...)
@@ -105,6 +105,10 @@ unless you find a way around the stated behavior.
   approval for raw writes, unknown commands and recognized network clients
   in `[RW]`. Preview counts cover supported direct targets. Recursive changes
   and live remote identity can remain unknown.
+- **Native Windows** has no kernel read-only sandbox. Ordinary `:ro` uses
+  static checks alone. Guarded read-only execution, automatic reads and
+  two-phase discovery are unavailable. Use [WSL2](docs/GETTING_STARTED.md#ubuntu-in-wsl2)
+  with working Bubblewrap for sandboxed execution.
 - **The sandbox does not isolate the network.** `--auto-read` therefore never
   auto-runs network clients (`curl`, `dig`, `ping`, `nc`, `ssh`, …); they fall
   back to `[Y/n]`.

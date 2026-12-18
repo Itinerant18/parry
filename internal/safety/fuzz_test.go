@@ -73,7 +73,7 @@ func FuzzAnalyze(f *testing.F) {
 	})
 }
 
-// BenchmarkAnalyze backs the < 5 ms AST analysis budget (docs/Rule.md §2.2).
+// BenchmarkAnalyze measures AST analysis against the 5 ms per-command budget.
 func BenchmarkAnalyze(b *testing.B) {
 	for name, cmd := range map[string]string{
 		"simple":   "ls -la",

@@ -26,6 +26,19 @@ Thumbs.db
 # Local agent tooling state
 .serena/
 
+# Local-only planning & agent notes
+/docs/Memory.md
+/docs/plan.md
+/docs/parry_prd.md
+/docs/ARCHITECTURE.md
+/docs/APP_FLOW.md
+/docs/FEATURE_LIST.MD
+/docs/DESIGN.md
+/docs/TECH_STACK.md
+/docs/Rule.md
+/CLAUDE.md
+/AGENTS.md
+
 # Wave Terminal guardsh research artifacts
 /research/
 

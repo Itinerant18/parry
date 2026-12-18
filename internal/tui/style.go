@@ -18,8 +18,8 @@ import (
 // TERM=screen*/tmux*/dumb). A terminal answering neither would wait up to
 // termenv.OSCTimeout (5 s). Bubble Tea v2 drops this; revisit on upgrade.
 
-// Semantic tokens from docs/DESIGN.md §2. Lip Gloss degrades hex to ANSI-16
-// and drops color entirely under NO_COLOR or TERM=dumb.
+// Use adaptive colors for light and dark backgrounds. Lip Gloss falls back
+// to ANSI-16 and drops color entirely under NO_COLOR or TERM=dumb.
 var (
 	accent      = lipgloss.AdaptiveColor{Dark: "#38BDF8", Light: "#0284C7"}
 	riskRO      = lipgloss.AdaptiveColor{Dark: "#4ADE80", Light: "#15803D"}
@@ -32,7 +32,7 @@ var (
 	accentStyle = lipgloss.NewStyle().Foreground(accent)
 )
 
-// MaxWidth caps card text per DESIGN §3.
+// MaxWidth limits the width of wrapped card text in terminal columns.
 const MaxWidth = 100
 
 func Bold(s string) string   { return bold.Render(s) }
@@ -68,7 +68,7 @@ func Pill(mode string) string {
 		c = riskMut
 	}
 	if _, off := os.LookupEnv("NO_COLOR"); off || os.Getenv("TERM") == "dumb" {
-		return "[" + mode + "]" // DESIGN §2 no-color form
+		return "[" + mode + "]"
 	}
 	return lipgloss.NewStyle().Foreground(c).Bold(true).Render(mode)
 }
@@ -138,7 +138,7 @@ func Interactive() bool {
 // redirected output. Never use an echoing scanner for a secret there.
 func InputTerminal() bool { return isTerminal(os.Stdin) }
 
-// Animated additionally requires color, matching DESIGN §7.
+// Animated enables motion only on interactive terminals with color enabled.
 func Animated() bool {
 	_, noColor := os.LookupEnv("NO_COLOR")
 	return Interactive() && !noColor

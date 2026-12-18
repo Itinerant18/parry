@@ -14,7 +14,7 @@ concurrency:
 
 env:
   GO_VERSION: "1.26.x"
-  MAX_BINARY_BYTES: "15728640" # 15 MiB budget (docs/Rule.md §2.2)
+  MAX_BINARY_BYTES: "15728640" # Each stripped binary must be smaller than 15 MiB.
 
 jobs:
   test:
